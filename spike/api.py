@@ -1,59 +1,93 @@
 """HTTP front for the pipeline, so the dashboard can drive it.
 
-    cd spike && uvicorn api:app --port 8000 --reload
+    cd spike && PIPELINE_DEV=1 uvicorn api:app --port 8000 --reload
 
-    POST /jobs              multipart: file, id?, captions?, watermark?
-    GET  /jobs/{id}         stage, detail, planned slots, finished clips
-    GET  /jobs              everything this server knows about
-    GET  /clips/{id}/{file} the rendered mp4s and their poster frames
+    POST /jobs                                multipart: file, id?, captions?
+    GET  /jobs                                the caller's own jobs
+    GET  /jobs/{id}                           stage, detail, slots, finished cuts
+    POST /jobs/{id}/variations/{i}/refine     re-cut one variation (paid plans)
+    POST /jobs/{id}/variations/{i}/version/{n}
+    GET  /refine-options
+    GET  /health
 
-This is the production API in miniature: the same endpoints, the same job
-shape, the same progressive reveal. What changes later is underneath --
-Celery instead of a thread, R2 instead of a local folder, Supabase instead of
-a JSON file per job. The dashboard will not notice.
+Every job route needs `Authorization: Bearer <the customer's Supabase access
+token>`. Who the customer is, which plan they are on and whether they have a
+token to spend are all read from Supabase by this server. The browser is not
+asked and is not believed.
 
-Jobs run on a background thread and report through the pipeline's callbacks,
-which is what lets the UI show "rendering 2 of 3" and reveal clips as they
-land rather than all at once at the end.
+How a job moves:
 
-Configuration, all optional, all from the environment so the same code runs on
-a laptop and on Railway:
+    upload arrives -> a token is reserved and a row is written (reserve_job)
+                   -> the video is copied to storage
+                   -> the row is marked 'queued'
+    a worker here  -> takes the oldest queued row (claim_job)
+                   -> runs the pipeline, saying "still on it" as it goes
+                   -> each finished cut is stored twice: clean at full size,
+                      and low res with the watermark
+                   -> the row is marked 'ready'
 
-    DATA_DIR             where jobs and the analysis cache live (a volume)
+The row in the database is the job. This process holds nothing that cannot be
+rebuilt from it, so a restart loses no customer's work: a job that was being
+worked on stops saying "still on it", and is put back in the line.
+
+Configuration, all from the environment so the same code runs on a laptop and
+on Railway:
+
+    SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY     required
+    SUPABASE_ANON_KEY                           optional, used to check logins
+    R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+    R2_SECRET_ACCESS_KEY, R2_BUCKET             required
+    OPENAI_API_KEY, TWELVELABS_API_KEY          required
+    DATA_DIR             working files and the analysis cache (a volume)
     ALLOWED_ORIGINS      comma separated origins the dashboard is served from;
                          a `*` in an entry matches one label, for preview URLs
     MAX_UPLOAD_MB        largest source file accepted, default 500
-    MAX_CONCURRENT_JOBS  jobs processed at once; the rest wait, default 2
-    MAX_JOBS_PER_HOUR    uploads accepted per rolling hour, default 30
+    MAX_SOURCE_SECONDS   longest source video accepted, default 90
+    MAX_CONCURRENT_JOBS  jobs worked on at once; the rest wait, default 2
+    MAX_ACTIVE_PER_USER  jobs one customer may have in flight, default 2
+    MAX_JOBS_PER_HOUR    uploads accepted per hour, everyone together, default 60
+    REFINE_CONCURRENCY   re-cuts worked on at once, default 2
     FFMPEG_THREADS       threads each render may use; unset means FFmpeg's own
                          choice, which on a server can exhaust memory
-    OPENAI_API_KEY, TWELVELABS_API_KEY   required
+    PIPELINE_DEV=1       a laptop with no accounts and no bucket: one pretend
+                         customer, files in a folder. Never set on a server.
 """
 
 from __future__ import annotations
 
-import json
+import copy
+import hashlib
+import logging
 import os
 import re
 import shutil
+import socket
 import threading
 import time
+import traceback
 import uuid
-from collections import deque
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
-from config import load_env
-from ffmpeg_tools import binary, run as ffrun
+from config import setting
+from ffmpeg_tools import binary, probe, run as ffrun
 from pipeline import Options, refine as pipeline_refine, run
 from plan import MAX_REFINES, REFINE_INTENTS
-from render import RenderResult
+from render import WATERMARK_IMAGE, RenderResult, make_preview
+from storage import LocalStorage, R2Storage
+from store import LocalStore, StoreError, SupabaseStore, now_iso
 from understand import Brief
+
+log = logging.getLogger("admultiply")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 # --------------------------------------------------------------------------- #
 # Deployment settings
@@ -67,15 +101,17 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-# Where jobs live. On Railway this is a mounted volume: a container's own disk
-# is wiped on every deploy, and the rendered clips would go with it.
+# Working files and the analysis cache. On Railway this is a mounted volume.
+# Nothing a customer needs is kept only here any more: the videos are in
+# storage and the jobs are in the database. What the volume still buys is the
+# cache, which is what makes a re-cut cost a fraction of a fresh analysis.
 DATA_DIR = Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parent)
 JOBS_DIR = DATA_DIR / "jobs"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
 # The dashboard's origin has to be listed here or the browser will not let it
-# read anything this API returns, clip downloads included. Trailing slashes are
-# stripped because an origin never has one and a pasted URL often does.
+# read anything this API returns. Trailing slashes are stripped because an
+# origin never has one and a pasted URL often does.
 ALLOWED_ORIGINS = [
     o.strip().rstrip("/")
     for o in os.environ.get(
@@ -84,18 +120,32 @@ ALLOWED_ORIGINS = [
     if o.strip()
 ]
 
-# Every upload spends real money with TwelveLabs and OpenAI, and there is no
-# login in front of this yet. Until there is, it is bounded: how big a file it
-# takes, how many it works on at once, and how many it accepts an hour.
 MAX_UPLOAD_MB = _env_int("MAX_UPLOAD_MB", 500)
+MAX_SOURCE_SECONDS = _env_int("MAX_SOURCE_SECONDS", 90)
 MAX_CONCURRENT_JOBS = _env_int("MAX_CONCURRENT_JOBS", 2)
-MAX_JOBS_PER_HOUR = _env_int("MAX_JOBS_PER_HOUR", 30)
+MAX_ACTIVE_PER_USER = _env_int("MAX_ACTIVE_PER_USER", 2)
+# Every upload spends real money with TwelveLabs and OpenAI. Tokens bound what
+# one customer can spend; this bounds what all of them can spend in an hour,
+# so a mistake or an attack has a ceiling.
+MAX_JOBS_PER_HOUR = _env_int("MAX_JOBS_PER_HOUR", 60)
+REFINE_CONCURRENCY = _env_int("REFINE_CONCURRENCY", 2)
+
+# How the waiting line keeps itself honest. A worker touches its job every
+# HEARTBEAT_S. A job untouched for STALE_S belonged to a server that stopped,
+# and goes back in the line, MAX_ATTEMPTS times at most.
+HEARTBEAT_S = 20
+STALE_S = 150
+UPLOAD_STALE_S = 900
+MAX_ATTEMPTS = 3
+IDLE_POLL_S = 5
+# A re-cut still marked as running after this long is not running.
+REFINE_STALE_S = 600
+
+DEV = setting("PIPELINE_DEV").lower() in ("1", "true", "yes")
 
 # An entry may contain `*`, which stands for one label of letters, digits and
 # hyphens. That is for Vercel, which gives every build its own address such as
-# admultiply-k3f9x2-team.vercel.app; those cannot be listed one by one, and a
-# browser on one of them would otherwise be refused the pipeline's replies
-# while the upload itself still went through and cost money.
+# admultiply-k3f9x2-team.vercel.app; those cannot be listed one by one.
 _EXACT_ORIGINS = [o for o in ALLOWED_ORIGINS if "*" not in o]
 _ORIGIN_REGEX = (
     "|".join(
@@ -106,23 +156,61 @@ _ORIGIN_REGEX = (
     or None
 )
 
-app = FastAPI(title="AdMultiply pipeline", version="0.1")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_EXACT_ORIGINS,
-    allow_origin_regex=_ORIGIN_REGEX,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# --------------------------------------------------------------------------- #
+# Accounts and storage
+# --------------------------------------------------------------------------- #
 
-_jobs: dict[str, dict] = {}
-_lock = threading.Lock()
 
-# Renders are heavy, so only so many run at once. A job that cannot get a slot
-# simply stays "queued", which the dashboard already shows as waiting. Refines
-# take a slot too, since they render.
-_slots = threading.BoundedSemaphore(MAX_CONCURRENT_JOBS)
-_accepted: deque[float] = deque()
+def _connect():
+    """The store and the storage this process will use, and what is missing.
+
+    Fails closed. Without PIPELINE_DEV, anything missing leaves both as None,
+    /health reports it, and every job route answers 503. A server that came up
+    without its Supabase settings must never fall back to the open, one
+    customer mode a laptop uses.
+    """
+    if DEV:
+        log.warning("PIPELINE_DEV is on: one pretend customer, no login, files on local disk")
+        return (
+            LocalStore(plan=setting("DEV_PLAN", "free")),
+            LocalStorage(DATA_DIR / "store"),
+            [],
+        )
+
+    missing = [
+        name
+        for name in (
+            "SUPABASE_URL",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "R2_ACCOUNT_ID",
+            "R2_ACCESS_KEY_ID",
+            "R2_SECRET_ACCESS_KEY",
+        )
+        if not setting(name)
+    ]
+    if missing:
+        return None, None, missing
+
+    return (
+        SupabaseStore(
+            setting("SUPABASE_URL"),
+            setting("SUPABASE_SERVICE_ROLE_KEY"),
+            setting("SUPABASE_ANON_KEY") or setting("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
+        ),
+        R2Storage(
+            account_id=setting("R2_ACCOUNT_ID"),
+            access_key_id=setting("R2_ACCESS_KEY_ID"),
+            secret_access_key=setting("R2_SECRET_ACCESS_KEY"),
+            bucket=setting("R2_BUCKET", "admultiply-media"),
+            endpoint=setting("R2_ENDPOINT"),
+        ),
+        [],
+    )
+
+
+store, storage, _MISSING = _connect()
+
+WORKER_ID = f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 
 # What the customer reads while they wait. Written for a person, not a log.
 DETAIL = {
@@ -136,54 +224,194 @@ DETAIL = {
 }
 
 _SAFE_ID = re.compile(r"[^A-Za-z0-9_-]")
+_SLUG = re.compile(r"[^a-z0-9]+")
+
+# What reserve_job's refusals mean, as a status and a sentence.
+REFUSALS = {
+    "P0001": (402, "You have no tokens left this month."),
+    "P0002": (403, "We could not find your account. Please sign in again."),
+    "P0003": (
+        429,
+        "You already have videos processing. Wait for one to finish, then upload the next.",
+    ),
+    "P0004": (429, "AdMultiply is busy right now. Please try again in a few minutes."),
+    "23505": (409, "That upload was already received."),
+}
+
+GENERIC_FAILURE = (
+    "Something went wrong while we were working on your video. "
+    "Your token has been returned. Please try again."
+)
+
+# --------------------------------------------------------------------------- #
+# Who is asking
+# --------------------------------------------------------------------------- #
+
+# A login checked with Supabase is good for a minute, and a plan for fifteen
+# seconds. The dashboard asks about a job every two seconds; without these,
+# every one of those would be two more round trips to Supabase. Fifteen
+# seconds is also the longest a customer waits, after paying, for their
+# downloads to unlock.
+_users: dict[str, tuple[float, dict]] = {}
+_accounts: dict[str, tuple[float, dict]] = {}
+_cache_lock = threading.Lock()
+USER_TTL_S = 60
+ACCOUNT_TTL_S = 15
+
+
+def _user_for(token: str) -> dict | None:
+    key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = time.time()
+    with _cache_lock:
+        hit = _users.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+    user = store.user_for_token(token)
+    if user:
+        with _cache_lock:
+            if len(_users) > 5000:
+                for k in [k for k, v in _users.items() if v[0] <= now]:
+                    _users.pop(k, None)
+            _users[key] = (now + USER_TTL_S, user)
+    return user
+
+
+def _account(user_id: str, *, fresh: bool = False) -> dict:
+    now = time.time()
+    if not fresh:
+        with _cache_lock:
+            hit = _accounts.get(user_id)
+            if hit and hit[0] > now:
+                return hit[1]
+    try:
+        account = store.account(user_id)
+    except StoreError:
+        # Cannot read the plan: treat as Free. A fault must never be a way to
+        # get paid features.
+        log.exception("could not read the account for %s", user_id)
+        return {"plan": "free", "hd": False, "tokens": 0}
+    with _cache_lock:
+        if len(_accounts) > 5000:
+            for k in [k for k, v in _accounts.items() if v[0] <= now]:
+                _accounts.pop(k, None)
+        _accounts[user_id] = (now + ACCOUNT_TTL_S, account)
+    return account
+
+
+def _bearer(request: Request) -> str:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
+def current_user(request: Request) -> dict:
+    """The signed in customer, or a refusal. Every job route depends on it."""
+    if store is None or storage is None:
+        raise HTTPException(503, "AdMultiply is not available right now. Please try again shortly.")
+    known = getattr(request.state, "user", None)
+    if known:
+        return known
+    token = _bearer(request)
+    if not token and not DEV:
+        raise HTTPException(401, "Please sign in again.")
+    try:
+        user = _user_for(token)
+    except StoreError:
+        log.exception("could not check a login")
+        raise HTTPException(503, "We could not check your sign in. Please try again.") from None
+    if not user:
+        raise HTTPException(401, "Your session has ended. Please sign in again.")
+    return user
 
 
 # --------------------------------------------------------------------------- #
-# Job state
+# Jobs being worked on here
 # --------------------------------------------------------------------------- #
 
 
-def _path(job_id: str) -> Path:
+class Live:
+    """One job this process is working on.
+
+    The database row is the job. This is the copy being written to while the
+    pipeline runs, kept so that the dashboard's questions about a job in
+    progress are answered from memory rather than with a query each time.
+    """
+
+    def __init__(self, row: dict) -> None:
+        self.row = row
+        self.lock = threading.Lock()
+        self.state: dict = {
+            "stage": "queued",
+            "detail": DETAIL["queued"],
+            "category": None,
+            "product": None,
+            "planned": [],
+            "variations": [],
+            "warnings": [],
+            "error": None,
+            # Measured when the upload arrived. Carried so the library can
+            # say how long the original was.
+            "source_s": (row.get("state") or {}).get("source_s"),
+        }
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return copy.deepcopy(self.state)
+
+
+_live: dict[str, Live] = {}
+_uploading: set[str] = set()
+_live_lock = threading.Lock()
+
+# Renders are heavy, so only so many jobs run at once. Re-cuts have their own
+# allowance: one is a single short render, and a paying customer waiting on a
+# ten second change should not sit behind somebody else's full upload.
+_slots = threading.BoundedSemaphore(MAX_CONCURRENT_JOBS)
+_refine_slots = threading.BoundedSemaphore(REFINE_CONCURRENCY)
+_wake = threading.Event()
+_stopping = threading.Event()
+
+
+def _work_dir(job_id: str) -> Path:
     return JOBS_DIR / job_id
 
 
-def _save(job: dict) -> None:
-    p = _path(job["id"]) / "job.json"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(job, indent=2, ensure_ascii=False), encoding="utf-8")
+def _key(user_id: str, job_id: str, name: str) -> str:
+    return f"users/{user_id}/{job_id}/{name}"
 
 
-def _update(job_id: str, **patch) -> None:
-    with _lock:
-        job = _jobs[job_id]
-        job.update(patch)
-        job["updated_at"] = time.time()
-        _save(job)
+def _persist(job_id: str, patch: dict, *, attempts: int = 2) -> bool:
+    """Write to the job's row. A failure here is logged, not raised: one lost
+    progress line must not fail a job that is otherwise going well."""
+    if _stopping.is_set():
+        return False
+    try:
+        store.update_job(job_id, patch, attempts=attempts)
+        return True
+    except StoreError:
+        log.exception("could not save job %s", job_id)
+        return False
 
 
-def _public(job: dict) -> dict:
-    """Never hand the source path or internal bits back to the browser."""
-    return {k: v for k, v in job.items() if not k.startswith("_")}
+def _customer_reason(error: Exception) -> str:
+    """What to tell the customer when a job fails.
 
-
-def _load_existing() -> None:
-    for p in JOBS_DIR.glob("*/job.json"):
-        try:
-            job = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        # A job that was mid-flight when the server stopped is not coming back.
-        if job.get("stage") not in ("ready", "failed"):
-            job["stage"] = "failed"
-            job["error"] = "The server restarted while this was processing. Please upload again."
-        _jobs[job["id"]] = job
-
-
-_load_existing()
+    Almost everything the pipeline raises is written for whoever reads the
+    log: a provider's error body, FFmpeg's last lines, a missing setting. None
+    of that belongs in front of a customer, so they get one plain sentence
+    and the log gets the rest. The exception is the one failure that is about
+    their video and that they can act on.
+    """
+    if str(error).startswith("This ad has no dialogue"):
+        return (
+            "This ad has no dialogue to cut on, and we could not read enough "
+            "from the picture alone. Your token has been returned. Upload an "
+            "ad with a voiceover, or try again."
+        )
+    return GENERIC_FAILURE
 
 
 # --------------------------------------------------------------------------- #
-# Posters
+# Storing a finished cut
 # --------------------------------------------------------------------------- #
 
 
@@ -202,19 +430,186 @@ def _poster(clip: Path) -> Path | None:
         return None
 
 
-def _version_entry(
-    job_id: str, clip: RenderResult, why: dict, *, n: int, instruction: str | None
+def _store_version(
+    user_id: str,
+    job_id: str,
+    clip: RenderResult,
+    why: dict,
+    *,
+    n: int,
+    instruction: str | None,
 ) -> dict:
-    poster = _poster(clip.output)
+    """Put one cut in storage, both copies, and describe it.
+
+    What is recorded is where each file lives, never a link to it. Links are
+    made when somebody asks, for that somebody, from their plan at that
+    moment. It is what lets a Free customer who upgrades find their existing
+    cuts already there in hi res with no watermark.
+    """
+    master = clip.output
+    preview = make_preview(master)
+    poster = _poster(master)
+
+    hd_key = _key(user_id, job_id, master.name)
+    preview_key = _key(user_id, job_id, preview.name)
+    storage.put(hd_key, master, "video/mp4")
+    storage.put(preview_key, preview, "video/mp4")
+    poster_key = ""
+    if poster:
+        poster_key = _key(user_id, job_id, poster.name)
+        storage.put(poster_key, poster, "image/jpeg")
+
     return {
         "n": n,
         "title": why.get("title", ""),
         "logline": why.get("logline", ""),
-        "url": f"/clips/{job_id}/{clip.output.name}",
-        "poster": f"/clips/{job_id}/{poster.name}" if poster else "",
         "duration_s": round(clip.duration, 2),
         "instruction": instruction,
+        "hd_key": hd_key,
+        "preview_key": preview_key,
+        "poster_key": poster_key,
     }
+
+
+# --------------------------------------------------------------------------- #
+# What the dashboard is shown
+# --------------------------------------------------------------------------- #
+
+
+def _age_seconds(stamp: str | None) -> float:
+    if not stamp:
+        return 0.0
+    try:
+        then = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return (datetime.now(timezone.utc) - then).total_seconds()
+
+
+def _present_version(version: dict, strategy: str, hd: bool) -> dict:
+    """One version, as links, for one customer.
+
+    This is where the plan is enforced. A Free customer's player and their
+    download are the low res, watermarked copy, and the link to the clean one
+    is simply never made for them.
+    """
+    name = _SLUG.sub("-", (strategy or "micro-ad").lower()).strip("-") or "micro-ad"
+    suffix = f"-v{version['n']}" if version.get("n", 1) > 1 else ""
+    watch_key = version["hd_key"] if hd else version["preview_key"]
+    return {
+        "n": version.get("n", 1),
+        "title": version.get("title", ""),
+        "logline": version.get("logline", ""),
+        "duration_s": version.get("duration_s", 0),
+        "instruction": version.get("instruction"),
+        "url": storage.url(watch_key),
+        "poster": storage.url(version["poster_key"]) if version.get("poster_key") else "",
+        "download_hd": (
+            storage.url(version["hd_key"], download_as=f"{name}{suffix}.mp4") if hd else None
+        ),
+        "download_preview": storage.url(
+            version["preview_key"], download_as=f"{name}{suffix}-low-res.mp4"
+        ),
+    }
+
+
+def _present_variation(variation: dict | None, hd: bool) -> dict | None:
+    if not variation:
+        return None
+    versions = [
+        _present_version(v, variation.get("strategy", ""), hd)
+        for v in variation.get("versions", [])
+    ]
+    if not versions:
+        return None
+    active = min(max(int(variation.get("active", 0)), 0), len(versions) - 1)
+
+    status = variation.get("status", "ready")
+    refine_error = variation.get("refine_error")
+    if status == "refining" and _age_seconds(variation.get("refining_since")) > REFINE_STALE_S:
+        # The server doing this re-cut stopped before it finished.
+        status = "ready"
+        refine_error = "That re-cut did not finish. Please try again."
+
+    return {
+        "id": variation.get("id", ""),
+        "strategy": variation.get("strategy", ""),
+        "status": status,
+        "versions": versions,
+        "active": active,
+        "refines_used": variation.get("refines_used", 0),
+        "refine_error": refine_error,
+        # The top level mirrors the active version, which is what the player shows.
+        **{k: versions[active][k] for k in (
+            "title", "logline", "duration_s", "url", "poster",
+            "download_hd", "download_preview",
+        )},
+    }
+
+
+def _present(
+    row: dict, account: dict, *, state: dict | None = None, place: bool = True
+) -> dict:
+    """A job, as one customer is allowed to see it. `place` off skips asking
+    where a waiting job stands in the line, for the answer to the upload
+    itself, which has only just joined it."""
+    state = state if state is not None else (row.get("state") or {})
+    hd = bool(account.get("hd"))
+    status = row.get("status", "queued")
+
+    stage = state.get("stage") or "queued"
+    detail = state.get("detail") or ""
+    if status in ("uploading", "queued"):
+        stage = "queued"
+        detail = DETAIL["queued"]
+        if status == "queued" and place:
+            ahead = store.ahead_of(row.get("created_at") or now_iso())
+            if ahead:
+                detail = (
+                    "Waiting in line, 1 video ahead of yours…"
+                    if ahead == 1
+                    else f"Waiting in line, {ahead} videos ahead of yours…"
+                )
+    elif status == "failed":
+        stage = "failed"
+    elif status == "ready":
+        stage = "ready"
+
+    return {
+        "id": row["id"],
+        "stage": stage,
+        "detail": detail,
+        "file_name": row.get("file_name", ""),
+        "created_at": row.get("created_at"),
+        "error": state.get("error"),
+        "category": state.get("category"),
+        "product": state.get("product"),
+        "planned": state.get("planned") or [],
+        "variations": [_present_variation(v, hd) for v in (state.get("variations") or [])],
+        "warnings": state.get("warnings") or [],
+        "source_s": state.get("source_s"),
+        # Which copy the links above point at, so the dashboard can say so.
+        "quality": "hd" if hd else "low",
+    }
+
+
+def _owned(job_id: str, user: dict) -> tuple[dict, dict | None]:
+    """A job, if it belongs to the caller. Someone else's job and a job that
+    does not exist are the same answer, so ids cannot be probed."""
+    with _live_lock:
+        live = _live.get(job_id)
+    if live is not None:
+        if live.row["user_id"] != user["id"]:
+            raise HTTPException(404, "No such job")
+        return live.row, live.snapshot()
+    try:
+        row = store.get_job(job_id)
+    except StoreError:
+        log.exception("could not read job %s", job_id)
+        raise HTTPException(503, "We could not load that right now. Please try again.") from None
+    if not row or row["user_id"] != user["id"]:
+        raise HTTPException(404, "No such job")
+    return row, None
 
 
 # --------------------------------------------------------------------------- #
@@ -222,14 +617,21 @@ def _version_entry(
 # --------------------------------------------------------------------------- #
 
 
-def _run_job(job_id: str, source: Path, opts: Options) -> None:
-    out_dir = _path(job_id)
+def _process(row: dict) -> None:
+    job_id, user_id = row["id"], row["user_id"]
+    work = _work_dir(job_id)
+    work.mkdir(parents=True, exist_ok=True)
+    live = Live({**row, "status": "processing"})
+    with _live_lock:
+        _live[job_id] = live
+
+    def save() -> None:
+        _persist(job_id, {"state": live.snapshot()})
 
     def progress(stage: str, detail: str) -> None:
         if stage == "rendering":
-            # The cuts render together now, so the pipeline reports how many
-            # are finished rather than which one is running. "Rendering
-            # variation 0 of 3" was the old phrasing meeting the new count.
+            # The cuts render together, so the pipeline reports how many are
+            # finished rather than which one is running.
             done, _, total = detail.partition(" of ")
             text = (
                 f"{done} of {total} cuts ready…"
@@ -238,61 +640,291 @@ def _run_job(job_id: str, source: Path, opts: Options) -> None:
             )
         else:
             text = DETAIL.get(stage, detail)
-        _update(job_id, stage=stage, detail=text)
+        with live.lock:
+            live.state.update(stage=stage, detail=text)
+        save()
 
     def on_plan(variations: list[dict], brief: Brief) -> None:
         # Size the slots now that the count is known. The cuts render in
         # parallel and land in any order, so each one is placed at its own
-        # index; a slot still waiting stays null, which the dashboard already
-        # reads as "not ready yet".
-        _update(
-            job_id,
-            category=brief.format,
-            product=brief.product,
-            planned=[
-                {"strategy": v["strategy"], "title": v["title"], "logline": v["logline"]}
-                for v in variations
-            ],
-            variations=[None] * len(variations),
-        )
+        # index; a slot still waiting stays null, which the dashboard reads as
+        # "not ready yet".
+        with live.lock:
+            live.state.update(
+                category=brief.format,
+                product=brief.product,
+                planned=[
+                    {"strategy": v["strategy"], "title": v["title"], "logline": v["logline"]}
+                    for v in variations
+                ],
+                variations=[None] * len(variations),
+            )
+        save()
 
     def on_clip(index: int, clip: RenderResult, why: dict) -> None:
-        version = _version_entry(job_id, clip, why, n=1, instruction=None)
+        version = _store_version(user_id, job_id, clip, why, n=1, instruction=None)
         entry = {
             "id": f"{job_id}_v{index}",
             "strategy": clip.strategy,
             "status": "ready",
-            # Refines add versions rather than replacing the clip, so nothing
+            # Re-cuts add versions rather than replacing the clip, so nothing
             # a customer liked is ever destroyed by asking for a change.
             "versions": [version],
             "active": 0,
             "refines_used": 0,
-            **version,
+            "refine_error": None,
         }
-        with _lock:
-            job = _jobs[job_id]
-            slots = job.setdefault("variations", [])
-            # on_plan sizes this, but never trust that: a short list here would
-            # silently drop a finished cut.
+        with live.lock:
+            slots = live.state.setdefault("variations", [])
+            # on_plan sizes this, but never trust that: a short list here
+            # would silently drop a finished cut.
             while len(slots) <= index:
                 slots.append(None)
             slots[index] = entry
-            job["updated_at"] = time.time()
-            _save(job)
+        save()
 
-    with _slots:
-        try:
-            result = run(source, out_dir, opts, progress, on_plan=on_plan, on_clip=on_clip)
-            _update(
-                job_id,
+    try:
+        suffix = Path(row.get("source_key") or "source.mp4").suffix or ".mp4"
+        source = work / f"source{suffix}"
+        if not source.exists():
+            # Taken over from a server that stopped, or uploaded through a
+            # different copy of this one. Either way the video is in storage.
+            storage.fetch(row["source_key"], source)
+
+        opts = Options(
+            visual=True,
+            captions=bool((row.get("options") or {}).get("captions", False)),
+            # Never burned into the master. The watermark belongs to the low
+            # res copy, which make_preview produces from each finished cut.
+            watermark=None,
+        )
+        result = run(source, work, opts, progress, on_plan=on_plan, on_clip=on_clip)
+
+        with live.lock:
+            live.state.update(
                 stage="ready",
                 detail="",
                 report=result.report(),
                 warnings=result.warnings,
-                finished_at=time.time(),
+                source_s=round(result.source.duration, 1),
             )
-        except Exception as e:  # noqa: BLE001 -- anything the pipeline raises is the job's failure reason
-            _update(job_id, stage="failed", detail="", error=str(e), finished_at=time.time())
+        saved = _persist(
+            job_id,
+            {
+                "status": "ready",
+                "state": live.snapshot(),
+                "worker": None,
+                "finished_at": now_iso(),
+            },
+            attempts=4,
+        )
+        if not saved and not _stopping.is_set():
+            # The work is done and stored but the row does not say so. Left
+            # alone it would be picked up as abandoned and done again, which
+            # costs money but loses nothing. Say so loudly.
+            log.error("job %s finished but could not be marked ready", job_id)
+        log.info("job %s ready in %.0fs", job_id, result.wall_s)
+    except Exception as e:  # noqa: BLE001 -- anything the pipeline raises is the job's failure reason
+        log.error("job %s failed: %s\n%s", job_id, e, traceback.format_exc())
+        if not _stopping.is_set():
+            try:
+                store.fail_job(job_id, _customer_reason(e))
+            except StoreError:
+                log.exception("could not mark job %s failed", job_id)
+    finally:
+        with _live_lock:
+            _live.pop(job_id, None)
+        with _cache_lock:
+            _accounts.pop(user_id, None)
+        # The working folder is not where anything lives. Clearing it is what
+        # keeps the disk from filling up one upload at a time.
+        if not _stopping.is_set():
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def _work(row: dict) -> None:
+    try:
+        _process(row)
+    finally:
+        _slots.release()
+        _wake.set()
+
+
+def _dispatch() -> None:
+    """Take waiting jobs, as many at once as there are slots."""
+    while not _stopping.is_set():
+        _slots.acquire()
+        row = None
+        try:
+            row = store.claim_job(WORKER_ID)
+        except StoreError:
+            log.exception("could not ask for the next job")
+        if row is None:
+            _slots.release()
+            _wake.wait(IDLE_POLL_S)
+            _wake.clear()
+            continue
+        log.info("job %s claimed (attempt %s)", row["id"], row.get("attempts"))
+        threading.Thread(target=_work, args=(row,), daemon=True).start()
+
+
+def _keep_alive() -> None:
+    """Say "still on it" for every job in hand, and tidy up after servers
+    that stopped."""
+    last_recover = 0.0
+    while not _stopping.wait(HEARTBEAT_S):
+        with _live_lock:
+            mine = list(_live) + list(_uploading)
+        try:
+            store.heartbeat(mine)
+        except StoreError:
+            log.exception("could not send heartbeat")
+        if time.time() - last_recover >= 60:
+            last_recover = time.time()
+            try:
+                touched = store.recover_jobs(
+                    stale_seconds=STALE_S,
+                    upload_seconds=UPLOAD_STALE_S,
+                    max_attempts=MAX_ATTEMPTS,
+                )
+                if touched:
+                    log.warning("put %s abandoned job(s) back in line", touched)
+                    _wake.set()
+            except StoreError:
+                log.exception("could not recover abandoned jobs")
+
+
+# --------------------------------------------------------------------------- #
+# Readiness
+# --------------------------------------------------------------------------- #
+
+
+def _readiness() -> dict[str, bool]:
+    """What this instance needs before it can take a job.
+
+    Railway calls /health before sending traffic to a new deploy. Answering
+    "ok" unconditionally would let a container with no FFmpeg, a key missing
+    from its variables, or a database without this version's tables go live
+    and fail on the first upload instead.
+    """
+    checks: dict[str, bool] = {}
+    try:
+        binary("ffmpeg")
+        binary("ffprobe")
+        checks["ffmpeg"] = True
+    except Exception:  # noqa: BLE001 -- missing is missing, whatever the reason
+        checks["ffmpeg"] = False
+    checks["openai_key"] = bool(setting("OPENAI_API_KEY"))
+    checks["twelvelabs_key"] = bool(setting("TWELVELABS_API_KEY"))
+    checks["watermark"] = WATERMARK_IMAGE.exists()
+    try:
+        test = JOBS_DIR / ".write-test"
+        test.write_text("ok", encoding="utf-8")
+        test.unlink()
+        checks["disk"] = True
+    except OSError:
+        checks["disk"] = False
+    checks["settings"] = not _MISSING
+    checks["database"] = bool(store and store.check())
+    checks["storage"] = bool(storage and storage.check())
+    return checks
+
+
+_READY: dict[str, bool] = {}
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global _READY
+    _READY = await run_in_threadpool(_readiness)
+    if _MISSING:
+        log.error("not configured, missing: %s", ", ".join(_MISSING))
+    if all(_READY.values()):
+        threading.Thread(target=_dispatch, daemon=True, name="dispatch").start()
+        threading.Thread(target=_keep_alive, daemon=True, name="keep-alive").start()
+        log.info(
+            "ready as %s: %s job(s) at once, %s re-cut(s) at once",
+            WORKER_ID, MAX_CONCURRENT_JOBS, REFINE_CONCURRENCY,
+        )
+    else:
+        log.error("not ready: %s", {k: v for k, v in _READY.items() if not v})
+    yield
+    # Stopping, usually for a deploy. Hand back whatever is in progress so the
+    # next server picks it up at once rather than after the heartbeat lapses.
+    with _live_lock:
+        handing_back = list(_live)
+    _stopping.set()
+    _wake.set()
+    for job_id in handing_back:
+        try:
+            store.update_job(
+                job_id,
+                {
+                    "status": "queued",
+                    "worker": None,
+                    "state": {"stage": "queued", "detail": DETAIL["queued"]},
+                },
+            )
+            log.warning("job %s handed back to the line on shutdown", job_id)
+        except StoreError:
+            log.exception("could not hand back job %s", job_id)
+
+
+app = FastAPI(title="AdMultiply pipeline", version="1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def refuse_early(request: Request, call_next):
+    """Turn away an upload that will be refused, before receiving it.
+
+    The framework reads the whole request body before a route runs. Without
+    this, somebody with no login could make the server receive 500 MB only to
+    be told no, as many times as they liked.
+    """
+    if request.method == "POST" and request.url.path.rstrip("/") == "/jobs":
+        if store is None or storage is None:
+            return JSONResponse(
+                {"detail": "AdMultiply is not available right now. Please try again shortly."},
+                status_code=503,
+            )
+        declared = request.headers.get("content-length", "")
+        # A little over the limit, for the form's own overhead around the file.
+        if declared.isdigit() and int(declared) > (MAX_UPLOAD_MB + 2) * 1024 * 1024:
+            return JSONResponse(
+                {
+                    "detail": f"That file is over {MAX_UPLOAD_MB} MB. "
+                    "Please export a smaller version and try again."
+                },
+                status_code=413,
+            )
+        token = _bearer(request)
+        if not token and not DEV:
+            return JSONResponse({"detail": "Please sign in again."}, status_code=401)
+        try:
+            user = await run_in_threadpool(_user_for, token)
+        except StoreError:
+            return JSONResponse(
+                {"detail": "We could not check your sign in. Please try again."},
+                status_code=503,
+            )
+        if not user:
+            return JSONResponse(
+                {"detail": "Your session has ended. Please sign in again."}, status_code=401
+            )
+        request.state.user = user
+    return await call_next(request)
+
+
+# Added after the function above so that it wraps it. A refusal from there
+# still has to carry the CORS headers, or the browser hides it from the
+# dashboard and the customer is told the service is unreachable.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_EXACT_ORIGINS,
+    allow_origin_regex=_ORIGIN_REGEX,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -301,74 +933,112 @@ def _run_job(job_id: str, source: Path, opts: Options) -> None:
 
 
 @app.post("/jobs")
-async def create_job(
+def create_job(
     file: UploadFile = File(...),
     id: str = Form(""),
     captions: bool = Form(False),
-    watermark: bool = Form(True),
+    user: dict = Depends(current_user),
 ) -> dict:
-    job_id = _SAFE_ID.sub("", id)[:40] or f"job_{uuid.uuid4().hex[:10]}"
-    if job_id in _jobs:
-        raise HTTPException(409, f"Job {job_id} already exists")
-
     suffix = Path(file.filename or "upload.mp4").suffix.lower() or ".mp4"
     if suffix not in (".mp4", ".mov", ".m4v", ".avi", ".webm"):
         raise HTTPException(415, "Please upload an MP4, MOV or AVI")
 
-    now = time.time()
-    with _lock:
-        while _accepted and now - _accepted[0] > 3600:
-            _accepted.popleft()
-        if len(_accepted) >= MAX_JOBS_PER_HOUR:
-            raise HTTPException(
-                429, "AdMultiply is busy right now. Please try again in a few minutes."
+    job_id = _SAFE_ID.sub("", id)[:40] or f"job_{uuid.uuid4().hex[:10]}"
+    file_name = (file.filename or f"upload{suffix}")[:200]
+
+    # The token is taken here, with the checks that decide whether this upload
+    # may start at all. From this line on, every way out that is not a queued
+    # job goes through fail_job, which gives it back.
+    try:
+        grant = store.reserve_job(
+            user["id"], job_id, file_name, captions,
+            max_active=MAX_ACTIVE_PER_USER, max_per_hour=MAX_JOBS_PER_HOUR,
+        )
+    except StoreError as e:
+        if e.code in REFUSALS:
+            status, message = REFUSALS[e.code]
+            raise HTTPException(status, message) from None
+        log.exception("could not reserve job %s", job_id)
+        raise HTTPException(503, "We could not start that upload. Please try again.") from None
+
+    with _live_lock:
+        _uploading.add(job_id)
+
+    def refuse(status: int, message: str) -> HTTPException:
+        try:
+            store.fail_job(job_id, message)
+        except StoreError:
+            log.exception("could not return the token for job %s", job_id)
+        shutil.rmtree(_work_dir(job_id), ignore_errors=True)
+        return HTTPException(status, message)
+
+    try:
+        work = _work_dir(job_id)
+        work.mkdir(parents=True, exist_ok=True)
+        source = work / f"source{suffix}"
+        limit = MAX_UPLOAD_MB * 1024 * 1024
+        written = 0
+        with source.open("wb") as out:
+            while chunk := file.file.read(1024 * 1024):
+                written += len(chunk)
+                if written > limit:
+                    break
+                out.write(chunk)
+        if written > limit:
+            raise refuse(
+                413,
+                f"That file is over {MAX_UPLOAD_MB} MB. Please export a smaller version and try again.",
             )
 
-    out_dir = _path(job_id)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    source = out_dir / f"source{suffix}"
-    limit = MAX_UPLOAD_MB * 1024 * 1024
-    written = 0
-    with source.open("wb") as fh:
-        while chunk := await file.read(1024 * 1024):
-            written += len(chunk)
-            if written > limit:
-                break
-            fh.write(chunk)
-    if written > limit:
-        shutil.rmtree(out_dir, ignore_errors=True)
-        raise HTTPException(
-            413, f"That file is over {MAX_UPLOAD_MB} MB. Please export a smaller version and try again."
-        )
-    with _lock:
-        _accepted.append(now)
+        try:
+            info = probe(source)
+        except Exception:  # noqa: BLE001 -- unreadable is unreadable, whatever the reason
+            raise refuse(
+                422, "We could not read that video. Please export it again as an MP4 and retry."
+            ) from None
+        # A second of grace: a "90 second" export is often 90.03.
+        if info.duration > MAX_SOURCE_SECONDS + 1:
+            raise refuse(
+                422,
+                f"That video is {info.duration:.0f} seconds long. The maximum is {MAX_SOURCE_SECONDS} seconds.",
+            )
 
-    job = {
+        source_key = _key(user["id"], job_id, source.name)
+        queued_state = {
+            "stage": "queued",
+            "detail": DETAIL["queued"],
+            "source_s": round(info.duration, 1),
+        }
+        try:
+            storage.put(source_key, source, file.content_type or "video/mp4")
+            store.update_job(
+                job_id,
+                {"status": "queued", "source_key": source_key, "state": queued_state},
+                attempts=3,
+            )
+        except Exception:  # noqa: BLE001 -- storage or database, the customer's answer is the same
+            log.exception("could not store the upload for job %s", job_id)
+            raise refuse(503, "That upload didn't go through. Please try again.") from None
+    finally:
+        with _live_lock:
+            _uploading.discard(job_id)
+
+    with _cache_lock:
+        _accounts.pop(user["id"], None)
+    _wake.set()
+
+    row = {
         "id": job_id,
-        "stage": "queued",
-        "detail": DETAIL["queued"],
-        "file_name": file.filename or source.name,
-        "created_at": time.time(),
-        "options": {"captions": captions, "watermark": watermark},
-        "category": None,
-        "product": None,
-        "planned": [],
-        "variations": [],
-        "warnings": [],
-        "error": None,
-        "_source": str(source),
+        "user_id": user["id"],
+        "status": "queued",
+        "file_name": file_name,
+        "created_at": now_iso(),
+        "state": queued_state,
     }
-    with _lock:
-        _jobs[job_id] = job
-        _save(job)
-
-    opts = Options(
-        visual=True,
-        captions=captions,
-        watermark="AdMultiply" if watermark else None,
-    )
-    threading.Thread(target=_run_job, args=(job_id, source, opts), daemon=True).start()
-    return _public(job)
+    return {
+        **_present(row, {"hd": grant.get("hd", False)}, place=False),
+        "tokens": grant.get("tokens"),
+    }
 
 
 class RefineRequest(BaseModel):
@@ -376,108 +1046,136 @@ class RefineRequest(BaseModel):
     note: str = ""
 
 
-def _run_refine(job_id: str, index: int, intent: str, note: str) -> None:
-    job = _jobs[job_id]
-    variation = job["variations"][index]
-    if variation is None:
-        raise HTTPException(409, "That cut is still rendering")
-    angle = variation["strategy"]
+def _run_refine(row: dict, index: int, variation: dict, intent: str, note: str) -> None:
+    job_id, user_id = row["id"], row["user_id"]
     n = len(variation["versions"]) + 1
+    work = JOBS_DIR / f"{job_id}-recut-{index}-{n}"
 
-    def touch(**patch) -> None:
-        with _lock:
-            variation.update(patch)
-            job["updated_at"] = time.time()
-            _save(job)
+    def settle(**patch) -> None:
+        """Write this one variation back, leaving the other two alone."""
+        try:
+            store.set_variation(job_id, index, {**variation, **patch, "refining_since": None})
+        except StoreError:
+            log.exception("could not save the re-cut for job %s", job_id)
 
     try:
-        with _slots:
+        with _refine_slots:
+            work.mkdir(parents=True, exist_ok=True)
+            suffix = Path(row.get("source_key") or "source.mp4").suffix or ".mp4"
+            source = work / f"source{suffix}"
+            storage.fetch(row["source_key"], source)
             outcome = pipeline_refine(
-                Path(job["_source"]),
-                _path(job_id),
-                angle,
+                source,
+                work,
+                variation["strategy"],
                 intent=intent,
                 note=note,
                 version=n,
                 opts=Options(
                     visual=True,
-                    captions=job["options"].get("captions", False),
-                    watermark="AdMultiply" if job["options"].get("watermark", True) else None,
+                    captions=bool((row.get("options") or {}).get("captions", False)),
+                    watermark=None,
                 ),
             )
-    except Exception as e:  # noqa: BLE001 -- any failure is this refine's failure
-        touch(status="ready", refine_error=str(e))
-        return
+            version = _store_version(
+                user_id, job_id, outcome.clip, outcome.reasoning,
+                n=n, instruction=note.strip() or intent or "changed",
+            )
+        versions = [*variation["versions"], version]
+        settle(
+            versions=versions,
+            active=len(versions) - 1,
+            refines_used=variation.get("refines_used", 0) + 1,
+            status="ready",
+            refine_error=None,
+        )
+    except Exception as e:  # noqa: BLE001 -- any failure is this re-cut's failure
+        log.error("re-cut of job %s failed: %s\n%s", job_id, e, traceback.format_exc())
+        settle(status="ready", refine_error="That re-cut didn't work. Please try again.")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
-    version = _version_entry(
-        job_id, outcome.clip, outcome.reasoning,
-        n=n, instruction=note.strip() or intent or "changed",
-    )
-    with _lock:
-        variation["versions"].append(version)
-        variation["active"] = len(variation["versions"]) - 1
-        variation["refines_used"] = variation.get("refines_used", 0) + 1
-        variation["status"] = "ready"
-        variation["refine_error"] = None
-        variation.update(version)  # top-level mirrors the active version
-        job["updated_at"] = time.time()
-        _save(job)
+
+def _variation_at(row: dict, state: dict | None, index: int) -> dict:
+    slots = (state if state is not None else row.get("state") or {}).get("variations") or []
+    if index < 0 or index >= len(slots):
+        raise HTTPException(404, "No such variation")
+    variation = slots[index]
+    if variation is None:
+        raise HTTPException(409, "That cut is still rendering")
+    return variation
 
 
 @app.post("/jobs/{job_id}/variations/{index}/refine")
-def refine_variation(job_id: str, index: int, req: RefineRequest) -> dict:
-    job = _jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, "No such job")
-    if job["stage"] != "ready":
-        raise HTTPException(409, "This job is still processing")
-    if index < 0 or index >= len(job.get("variations", [])):
-        raise HTTPException(404, "No such variation")
+def refine_variation(
+    job_id: str, index: int, req: RefineRequest, user: dict = Depends(current_user)
+) -> dict:
+    account = _account(user["id"], fresh=True)
+    if not account["hd"]:
+        # The dashboard already hides this from Free. This is the lock.
+        raise HTTPException(403, "Re-cuts are part of the paid plans.")
 
-    variation = job["variations"][index]
-    if variation is None:
-        raise HTTPException(409, "That cut is still rendering")
-    if variation.get("status") == "refining":
-        raise HTTPException(409, "Already refining this one")
+    row, state = _owned(job_id, user)
+    if row.get("status") != "ready":
+        raise HTTPException(409, "This job is still processing")
+    variation = _variation_at(row, state, index)
+
+    running = variation.get("status") == "refining"
+    if running and _age_seconds(variation.get("refining_since")) <= REFINE_STALE_S:
+        raise HTTPException(409, "Already re-cutting this one")
     if variation.get("refines_used", 0) >= MAX_REFINES:
         raise HTTPException(
-            429, f"This variation has been refined {MAX_REFINES} times, the limit"
+            429, f"This variation has been re-cut {MAX_REFINES} times, the limit"
         )
     if req.intent and req.intent not in REFINE_INTENTS:
         raise HTTPException(400, f"Unknown intent {req.intent!r}")
     if not req.intent and not req.note.strip():
         raise HTTPException(400, "Say what to change")
 
-    with _lock:
-        variation["status"] = "refining"
-        variation["refine_error"] = None
-        job["updated_at"] = time.time()
-        _save(job)
+    marked = {**variation, "status": "refining", "refine_error": None, "refining_since": now_iso()}
+    try:
+        store.set_variation(job_id, index, marked)
+    except StoreError:
+        log.exception("could not start a re-cut for job %s", job_id)
+        raise HTTPException(503, "That re-cut didn't go through. Please try again.") from None
 
     threading.Thread(
-        target=_run_refine, args=(job_id, index, req.intent, req.note), daemon=True
+        target=_run_refine,
+        args=(row, index, variation, req.intent, req.note[:500]),
+        daemon=True,
     ).start()
-    return _public(job)
+
+    slots = list((row.get("state") or {}).get("variations") or [])
+    slots[index] = marked
+    return _present(row, account, state={**(row.get("state") or {}), "variations": slots})
 
 
 @app.post("/jobs/{job_id}/variations/{index}/version/{n}")
-def set_active_version(job_id: str, index: int, n: int) -> dict:
+def set_active_version(
+    job_id: str, index: int, n: int, user: dict = Depends(current_user)
+) -> dict:
     """Switch which version of a variation is the live one."""
-    job = _jobs.get(job_id)
-    if not job or index >= len(job.get("variations", [])):
-        raise HTTPException(404, "No such variation")
-    variation = job["variations"][index]
-    if variation is None:
-        raise HTTPException(404, "No such variation")
-    picked = next((v for v in variation["versions"] if v["n"] == n), None)
-    if picked is None:
+    row, state = _owned(job_id, user)
+    if row.get("status") != "ready":
+        raise HTTPException(409, "This job is still processing")
+    variation = _variation_at(row, state, index)
+    position = next(
+        (i for i, v in enumerate(variation.get("versions", [])) if v.get("n") == n), None
+    )
+    if position is None:
         raise HTTPException(404, "No such version")
-    with _lock:
-        variation["active"] = variation["versions"].index(picked)
-        variation.update(picked)
-        job["updated_at"] = time.time()
-        _save(job)
-    return _public(job)
+
+    picked = {**variation, "active": position}
+    try:
+        store.set_variation(job_id, index, picked)
+    except StoreError:
+        raise HTTPException(503, "We could not save that. Please try again.") from None
+
+    slots = list((row.get("state") or {}).get("variations") or [])
+    slots[index] = picked
+    return _present(
+        row, _account(user["id"]), state={**(row.get("state") or {}), "variations": slots}
+    )
 
 
 @app.get("/refine-options")
@@ -487,56 +1185,48 @@ def refine_options() -> dict:
 
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str) -> dict:
-    job = _jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, "No such job")
-    return _public(job)
+def get_job(job_id: str, user: dict = Depends(current_user)) -> dict:
+    row, state = _owned(job_id, user)
+    return _present(row, _account(user["id"]), state=state)
 
 
 @app.get("/jobs")
-def list_jobs() -> list[dict]:
-    return sorted((_public(j) for j in _jobs.values()), key=lambda j: -j["created_at"])
+def list_jobs(user: dict = Depends(current_user)) -> list[dict]:
+    """The caller's library, newest first.
 
-
-def _readiness() -> dict[str, bool]:
-    """What this instance needs before it can take a job.
-
-    Railway calls /health before sending traffic to a new deploy. Answering
-    "ok" unconditionally would let a container with no FFmpeg, or with a key
-    missing from its variables, go live and fail on the first upload instead.
-    Checked once at start, since none of it changes without a restart.
+    A failed job stays for a day, long enough to be seen and understood, and
+    then stops being listed. It gave its token back when it failed, so there
+    is nothing in it for the customer to return to.
     """
-    checks: dict[str, bool] = {}
     try:
-        binary("ffmpeg")
-        binary("ffprobe")
-        checks["ffmpeg"] = True
-    except Exception:  # noqa: BLE001 -- missing is missing, whatever the reason
-        checks["ffmpeg"] = False
-    env = load_env()
-    checks["openai_key"] = bool(env.get("OPENAI_API_KEY"))
-    checks["twelvelabs_key"] = bool(env.get("TWELVELABS_API_KEY"))
-    try:
-        probe = JOBS_DIR / ".write-test"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
-        checks["storage"] = True
-    except OSError:
-        checks["storage"] = False
-    return checks
+        rows = store.list_jobs(user["id"])
+    except StoreError:
+        log.exception("could not list jobs for %s", user["id"])
+        raise HTTPException(503, "We could not load your library. Please try again.") from None
 
-
-_READY = _readiness()
+    account = _account(user["id"])
+    out = []
+    for row in rows:
+        if row.get("status") == "failed" and _age_seconds(row.get("created_at")) > 86400:
+            continue
+        with _live_lock:
+            live = _live.get(row["id"])
+        out.append(_present(row, account, state=live.snapshot() if live else None))
+    return out
 
 
 @app.get("/health")
 def health() -> JSONResponse:
-    ok = all(_READY.values())
+    ok = bool(_READY) and all(_READY.values())
+    with _live_lock:
+        working = len(_live)
     return JSONResponse(
-        {"ok": ok, "checks": _READY, "jobs": len(_jobs)},
+        {"ok": ok, "checks": _READY, "working": working, "slots": MAX_CONCURRENT_JOBS},
         status_code=200 if ok else 503,
     )
 
 
-app.mount("/clips", StaticFiles(directory=str(JOBS_DIR)), name="clips")
+if DEV and isinstance(storage, LocalStorage):
+    # A laptop only. On a server there is no folder of files to serve, and
+    # this mount does not exist.
+    app.mount(LocalStorage.MOUNT, StaticFiles(directory=str(storage.root)), name="files")

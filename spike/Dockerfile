@@ -12,14 +12,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     DATA_DIR=/data
 
-# Sized to fit 1 GB of memory, Railway's trial allowance, measured rather than
-# guessed. With FFmpeg free to pick its own thread count, one render on a 12
-# thread machine peaked at 913 MB; capped at 2 threads it peaks at 551 MB, 609
-# MB with the API, at the cost of rendering slower (83s rather than 33s for a
-# three cut job). Two renders at once would not fit, so one job at a time.
-# On a plan with more memory, raise both with Railway variables.
+# Sized for a paid Railway plan, measured rather than guessed. FFmpeg is capped
+# at 2 threads because left to itself it takes one per host CPU, and one render
+# then peaked at 913 MB. Capped, a cut peaks at 263 MB and a job renders two
+# cuts at once, so a job is about 525 MB at its worst.
+#
+# Three jobs at once, plus two re-cuts, plus the API comes to about 2.2 GB.
+# Most of a job is spent waiting on the analysis, not rendering, so the three
+# rarely peak together. On a service with 1 GB, set MAX_CONCURRENT_JOBS=1 and
+# REFINE_CONCURRENCY=1 in Railway's variables, or renders will be killed for
+# memory.
 ENV FFMPEG_THREADS=2 \
-    MAX_CONCURRENT_JOBS=1
+    RENDER_WORKERS=2 \
+    MAX_CONCURRENT_JOBS=3 \
+    REFINE_CONCURRENCY=2
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
@@ -37,6 +43,12 @@ COPY . .
 # non-root user could not write the jobs it is there to store.
 #
 # Railway provides PORT. `exec` makes uvicorn the main process so a redeploy's
-# stop signal reaches it and in-flight requests get to finish.
+# stop signal reaches it.
+#
+# On that signal uvicorn gives open requests 10 seconds, then the API hands
+# every job it was working on back to the waiting line, where the new deploy
+# picks it up. Without the limit, one slow upload would hold the shutdown open
+# until Railway killed the process, and the hand back would never run.
+# The Railway service allows 30 seconds for all of it (its draining setting).
 EXPOSE 8000
-CMD ["sh", "-c", "exec uvicorn api:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "exec uvicorn api:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*' --timeout-graceful-shutdown 10"]

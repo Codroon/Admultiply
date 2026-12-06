@@ -85,6 +85,15 @@ CAPTION_FONT = "Archivo Black"
 WATERMARK_IMAGE = Path(__file__).resolve().parent / "assets" / "watermark.png"
 WATERMARK_TOP = 44  # px from the top of the 1080x1920 frame
 
+# What the Free plan receives: half the size each way, and the watermark.
+# "Low res" has to be something a customer can see, or it is not a reason to
+# pay for Free Plus+, and it has to stay good enough to judge the cut by,
+# because it is also the trial. 540x960 is both: plainly soft on a full
+# screen, perfectly watchable in a feed.
+PREVIEW_W = 540
+PREVIEW_H = 960
+PREVIEW_CRF = 26
+
 
 def _preset() -> str:
     """x264 preset, from X264_PRESET. Default `veryfast`.
@@ -527,3 +536,59 @@ def render_variation(
         seconds_taken=elapsed,
         size_mb=out_path.stat().st_size / (1024 * 1024),
     )
+
+
+# --------------------------------------------------------------------------- #
+# The Free plan's copy
+# --------------------------------------------------------------------------- #
+
+
+def make_preview(master: Path) -> Path:
+    """The low res, watermarked copy of a finished cut.
+
+    Every cut is rendered once, clean and at full size, and this is made from
+    it. Both are kept. Which one a customer is handed is decided when they ask
+    for it, from the plan on their account, so two things are true that were
+    not before: a Free customer never holds a clean hi res file, and a
+    customer who upgrades gets hi res, unwatermarked versions of everything
+    they already made without anything being cut again.
+
+    The badge goes on at full size and the frame is scaled afterwards, so it
+    sits exactly where it does on the master and shrinks with the picture.
+    Sound is copied, not encoded a second time.
+
+    A missing badge is an error, never a quiet fallback: the only thing worse
+    than failing this job is handing a Free customer an unmarked file.
+    """
+    if not WATERMARK_IMAGE.exists():
+        raise RuntimeError(f"Watermark image is missing: {WATERMARK_IMAGE}")
+
+    out = master.with_name(f"{master.stem}__preview.mp4")
+    threads = _ffmpeg_threads()
+
+    args = [binary("ffmpeg"), "-y", "-v", "error"]
+    if threads:
+        args += ["-filter_complex_threads", str(threads)]
+    args += [
+        "-i", str(master.resolve()),
+        "-i", str(WATERMARK_IMAGE),
+        "-filter_complex",
+        (
+            "[1:v]format=rgba[wmk];"
+            f"[0:v][wmk]overlay=x=(W-w)/2:y={WATERMARK_TOP}:format=auto,"
+            f"scale={PREVIEW_W}:{PREVIEW_H}:flags=bicubic,setsar=1[v]"
+        ),
+        "-map", "[v]",
+        # The question mark keeps a silent source from failing the map.
+        "-map", "0:a?",
+        "-c:a", "copy",
+        "-c:v", "libx264",
+        "-preset", _preset(),
+        *(["-threads", str(threads)] if threads else []),
+        "-crf", str(PREVIEW_CRF),
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        str(out.resolve()),
+    ]
+    run(args)
+    return out

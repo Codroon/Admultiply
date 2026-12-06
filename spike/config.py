@@ -48,6 +48,21 @@ def load_env(path: Path | None = None) -> dict[str, str]:
     return values
 
 
+def setting(name: str, default: str = "") -> str:
+    """One deployment setting: the real environment first, then .env.local.
+
+    `load_env` only lets the real environment override keys the file already
+    names, plus anything ending in _API_KEY. That suits a laptop, where the
+    file is the list of what exists, and fails on a server, where there is no
+    file at all and every setting arrives as a variable. This reads both, so
+    the same name works in a Railway variable and in .env.local.
+    """
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    return load_env().get(name, "").strip() or default
+
+
 def require(name: str, env: dict[str, str] | None = None) -> str:
     env = env if env is not None else load_env()
     value = env.get(name, "")

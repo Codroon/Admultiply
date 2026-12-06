@@ -84,8 +84,8 @@ Two servers. The pipeline API needs the packages in `requirements.txt`:
 ```bash
 pip install -r spike/requirements.txt
 
-# terminal 1, the pipeline API
-cd spike && uvicorn api:app --port 8000
+# terminal 1, the pipeline API, in laptop mode
+cd spike && PIPELINE_DEV=1 uvicorn api:app --port 8000
 
 # terminal 2, the dashboard
 npm run dev
@@ -97,67 +97,122 @@ the stepper reports live stages, the three slots are named as soon as
 planning finishes, and clips appear one by one as each render lands. Remove
 the variable and the dashboard falls back to the simulated demo.
 
-The API is the production shape in miniature, same endpoints, same job
-JSON, same progressive reveal. Jobs and their clips live in `spike/jobs/`.
+`PIPELINE_DEV=1` is a laptop with no accounts and no bucket: one pretend
+customer, jobs held in memory, files in `spike/store/`. `DEV_PLAN=plus` makes
+the pretend customer a paying one. Without `PIPELINE_DEV` the API needs
+Supabase and R2, exactly as it does on the server, and refuses to take jobs
+until it has them.
 
 | Endpoint | |
 |---|---|
-| `POST /jobs` | multipart `file`, optional `id`, `captions`, `watermark` |
-| `GET /jobs/{id}` | stage, human-readable detail, planned slots, finished clips |
-| `GET /clips/{id}/{file}` | the rendered mp4s and their poster frames |
+| `POST /jobs` | multipart `file`, optional `id`, `captions`. Spends one token |
+| `GET /jobs` | the caller's own jobs, newest first |
+| `GET /jobs/{id}` | stage, human-readable detail, planned slots, finished cuts |
+| `POST /jobs/{id}/variations/{i}/refine` | re-cut one variation, paid plans only |
+| `POST /jobs/{id}/variations/{i}/version/{n}` | switch a variation to an earlier version |
+| `GET /refine-options` | the re-cut choices the dashboard offers |
 | `GET /health` | 200 when this instance can take a job, 503 and the failing check when not |
+
+Every job route needs `Authorization: Bearer <the customer's Supabase access
+token>`. The dashboard sends it; the API asks Supabase who it belongs to.
+
+## How it holds together
+
+**The plan is decided here, never in the browser.** Each cut is rendered once
+as a clean 1080x1920 master, and a 540x960 copy with the watermark is made
+from it. Both are stored. When a customer asks for their videos, the API looks
+up their plan and hands out links to one or the other: Free gets the low res,
+watermarked copy and never holds a link to the master. Because both exist, a
+customer who upgrades gets hi res versions of everything they already made,
+with nothing rendered again.
+
+**Tokens are spent and returned in the database.** `reserve_job` takes the
+token and writes the job in one step, so two uploads at once cannot both spend
+the last one. `fail_job` gives it back, once, if the job fails.
+
+**The job is the row.** `public.jobs` in Supabase holds every job. A worker
+takes the oldest waiting row with `claim_job`, says "still on it" every 20
+seconds, and marks it ready. A job that goes quiet for 150 seconds belonged to
+a server that stopped, and goes back in the line, three times at most. A
+deploy hands its jobs back straight away. Nothing a customer needs lives only
+on this server.
+
+**The videos are in Cloudflare R2**, in a private bucket, under
+`users/{user id}/{job id}/`. Nobody can open a file by guessing its address:
+the API signs a link for the person asking, good for 24 hours.
+
+The SQL for all of it is in `supabase/migrations/0002_launch.sql`.
 
 ## Deploying
 
 The API runs on Railway from the `Dockerfile` in this folder. Everything that
-differs between a laptop and a server is an environment variable, and every
-one has a default that keeps local development working unchanged.
+differs between a laptop and a server is an environment variable.
 
 | Variable | Required | Purpose |
 |---|---|---|
+| `SUPABASE_URL` | yes | the project the accounts and jobs live in |
+| `SUPABASE_SERVICE_ROLE_KEY` | yes | lets the API spend tokens and write jobs. Server only, never in the website's public variables |
+| `SUPABASE_ANON_KEY` | no | used when checking a customer's login |
+| `R2_ACCOUNT_ID` | yes | the Cloudflare account the bucket is in |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | yes | an R2 API token with read and write on the bucket |
+| `R2_BUCKET` | no | default `admultiply-media` |
 | `OPENAI_API_KEY` | yes | planning and transcription |
 | `TWELVELABS_API_KEY` | yes | visual understanding |
 | `ALLOWED_ORIGINS` | yes | comma separated origins the dashboard is served from. A `*` matches one label, so `https://admultiply-*-mujtaba-s-projects6.vercel.app` covers every Vercel preview build |
-| `DATA_DIR` | set by the image | where jobs and the analysis cache live; mount the volume here |
+| `DATA_DIR` | set by the image | working files and the analysis cache; mount the volume here |
 | `MAX_UPLOAD_MB` | no | largest source accepted, default 500 |
-| `MAX_CONCURRENT_JOBS` | no | jobs processed at once, the rest queue, default 2 |
-| `MAX_JOBS_PER_HOUR` | no | uploads accepted per rolling hour, default 30 |
+| `MAX_SOURCE_SECONDS` | no | longest source accepted, default 90 |
+| `MAX_CONCURRENT_JOBS` | set by the image | jobs worked on at once, the rest wait in line |
+| `MAX_ACTIVE_PER_USER` | no | jobs one customer may have in flight, default 2 |
+| `MAX_JOBS_PER_HOUR` | no | uploads accepted per hour, everyone together, default 60 |
+| `REFINE_CONCURRENCY` | set by the image | re-cuts worked on at once |
+| `RENDER_WORKERS` | set by the image | cuts of one job rendered at once |
 | `FFMPEG_THREADS` | set by the image | threads per render; unset means FFmpeg chooses |
 
-**Sizing.** The image defaults to `FFMPEG_THREADS=2` and `MAX_CONCURRENT_JOBS=1`,
-which fits Railway's trial (1 GB of memory). Measured on a real three cut job:
-with FFmpeg choosing its own thread count, one render peaked at 913 MB on a 12
-thread machine, and inside a container it sees the host's CPUs rather than the
-service's share, so it would do the same there. Capped at 2 threads it peaks at
-551 MB, 609 MB with the API, and the job takes 83s instead of 33s. On a plan
-with more memory, raise both.
+If a required one is missing the API starts, answers `/health` with 503 and
+the name of what is missing, and takes no jobs. Railway's health check then
+marks the deploy as failed rather than calling it a success. Do not count on
+the previous deploy staying up, though: a service with a volume stops the old
+one before the new one starts. So set the variables before pushing the code
+that needs them.
 
-Railway settings that cannot live in `railway.json`:
+**Sizing.** The image defaults to three jobs at once, two cuts of a job at
+once, and 2 threads per render. Measured: FFmpeg left to choose its own thread
+count took one per host CPU and one render peaked at 913 MB. Capped at 2, a
+cut peaks at 263 MB, so a job is about 525 MB at its worst, and three jobs
+with two re-cuts and the API is about 2.2 GB. That needs a paid Railway plan.
+On a service with 1 GB, set `MAX_CONCURRENT_JOBS=1` and `REFINE_CONCURRENCY=1`.
 
-- **Root Directory** `spike`
-- **Config file path** `/spike/railway.json`. Railway does not look inside the
-  root directory for it; the path is absolute from the repo root.
-- **Volume** mounted at `/data`. Without one, jobs and clips vanish on every
-  redeploy, and so does the cache that makes a refine nearly free.
+A job is about two minutes, most of it waiting on the analysis. Three at once
+is roughly ninety an hour. Anything beyond that waits, and the dashboard tells
+the customer how many are ahead of them.
 
-`railway.json` sets the build to the Dockerfile, the health check to `/health`,
-and the watch path to `/spike/**`, so a push that only touches the dashboard
-does not restart the pipeline. A restart fails any job that was mid render,
-with a message telling the customer to upload again.
+Railway settings. All of them are set on the service itself, in its Settings
+tab, and none in a config file. This folder used to carry a `railway.json`,
+which Railway never read (it does not look inside the root directory for one)
+and which it stops supporting on 1 January 2027 in any case.
+
+- **Root Directory** `spike`. Railway builds from the `Dockerfile` it finds
+  there, and skips a push that only touches the dashboard, so the website can
+  ship without restarting the pipeline.
+- **Healthcheck Path** `/health`, timeout 120 seconds.
+- **Draining** 30 seconds between the stop signal and the kill, which is what
+  lets a deploy hand its jobs back to the line.
+- **Volume** mounted at `/data`. It holds the analysis cache, which is what
+  makes a re-cut cost a fraction of a fresh analysis. No customer's video
+  depends on it any more.
 
 Two things the image depends on and would be easy to break:
 
-- **Fonts ship in `fonts/`, not from the system.** Captions and the burned in
-  watermark are drawn by libass, which needs the face as a file. They used to
-  name Arial, which exists on Windows and nowhere else. `render.py` copies the
-  bundled font into each job folder and points libass at it.
+- **Fonts ship in `fonts/`, not from the system.** Captions are drawn by
+  libass, which needs the face as a file. They used to name Arial, which
+  exists on Windows and nowhere else. `render.py` copies the bundled font into
+  each job folder and points libass at it.
 - **The free plan watermark is an image, `assets/watermark.png`**: the logo
   and wordmark on a translucent capsule, laid over the picture by FFmpeg. Its
   source is `assets/watermark.html`, with notes on regenerating it. If the
-  image is missing the renderer falls back to a text watermark rather than
-  shipping a free render with none.
-- **The API has no login yet**, so uploads are capped per hour and in size.
-  Lift the caps when accounts arrive, not before.
+  image is missing the API reports itself not ready, so a free copy is never
+  made without it.
 
 ## Files
 
@@ -165,7 +220,9 @@ Two things the image depends on and would be easy to break:
 |---|---|
 | `edl.py` | **The contract**, what planning must produce, and its validation |
 | `pipeline.py` | `run()`, the whole pipeline as a function with progress callbacks |
-| `api.py` | FastAPI wrapper over `run()`; what the dashboard talks to |
+| `api.py` | The HTTP API the dashboard talks to: logins, plans, the waiting line |
+| `store.py` | Accounts, tokens and jobs in Supabase, and an in memory stand in for a laptop |
+| `storage.py` | Videos in Cloudflare R2, and a folder stand in for a laptop |
 | `run_pipeline.py` | CLI wrapper over `run()` |
 | `understand.py` | Planning pass 1, the brief: moments, angles, **the strategist prompt** |
 | `plan.py` | Planning pass 2, storylines from moments, guardrails, **the editor prompt** |
