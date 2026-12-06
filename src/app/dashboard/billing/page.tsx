@@ -1,7 +1,8 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowUpRight, Check, ExternalLink } from "lucide-react";
+import { ArrowUpRight, Check, ExternalLink, Minus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -10,12 +11,109 @@ import { PLANS, TOKEN_RULE, getPlan, upgradeCta, type Plan } from "@/lib/plans";
 import { PricingFaq } from "@/components/dashboard/pricing-faq";
 import { useDashboard } from "@/components/dashboard/dashboard-provider";
 
+const UNREACHABLE = "We couldn't reach AdMultiply. Check your connection and try again.";
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+
+/* Ask one of our own billing routes for an address on Stripe, and go there.
+   Returns a sentence when it could not, and never returns when it could,
+   because by then the browser is leaving the page. */
+async function goToStripe(path: string, body?: unknown): Promise<string> {
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    });
+    const answer = await res.json().catch(() => null);
+    if (!res.ok || !answer?.url) {
+      return answer?.error ?? "We could not open that. Please try again.";
+    }
+    window.location.assign(answer.url as string);
+    // Hold the button in its busy state until the page actually changes.
+    await wait(10000);
+    return "";
+  } catch {
+    return UNREACHABLE;
+  }
+}
+
 export default function BillingPage() {
-  const { plan, tokens, setPlan } = useDashboard();
+  const { plan, tokens, setPlan, demo, billing, refreshAccount } = useDashboard();
   const toast = useToast();
   const current = getPlan(plan);
   const used = Math.max(0, current.tokens - tokens);
   const cta = upgradeCta(plan);
+  /* Which button is waiting on Stripe: a plan id, or "portal". */
+  const [busy, setBusy] = useState<string | null>(null);
+
+  /* Coming back from Stripe.
+   *
+   * Stripe returns the customer here the moment they pay, and tells our
+   * server about the payment separately, usually a second or two later. So
+   * arriving back is not proof of anything and changes nothing by itself:
+   * this only asks the server, a few times, whether the plan has changed
+   * yet, and says so when it has.
+   *
+   * Read from the address bar rather than through useSearchParams, which
+   * would put the whole page behind a Suspense boundary for one toast.
+   */
+  const planAtArrival = useRef(plan);
+  useEffect(() => {
+    const outcome = new URLSearchParams(window.location.search).get("checkout");
+    if (!outcome) return;
+    // Clear it, so a refresh does not announce the same payment again.
+    window.history.replaceState(null, "", window.location.pathname);
+
+    if (outcome === "cancelled") {
+      toast("Checkout cancelled. Nothing was charged.", "info");
+      return;
+    }
+
+    let left = false;
+    (async () => {
+      for (let i = 0; i < 12 && !left; i++) {
+        const now = await refreshAccount();
+        if (now && now !== planAtArrival.current) {
+          toast(`You are now on ${getPlan(now).name}`);
+          return;
+        }
+        await wait(1500);
+      }
+      if (!left) toast("Payment received. Your plan will update in a moment.", "info");
+    })();
+    return () => {
+      left = true;
+    };
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openPortal = async () => {
+    setBusy("portal");
+    const problem = await goToStripe("/api/billing/portal");
+    if (problem) toast(problem, "error");
+    setBusy(null);
+  };
+
+  const pick = async (p: Plan) => {
+    // Nobody signed in: the plan is pretend and switching it is instant.
+    if (demo) {
+      setPlan(p.id);
+      return;
+    }
+    setBusy(p.id);
+    const problem = await goToStripe("/api/billing/checkout", { plan: p.id });
+    if (problem) toast(problem, "error");
+    setBusy(null);
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -36,6 +134,11 @@ export default function BillingPage() {
             </div>
             <p className="mt-1 text-xs text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
               {used} of {current.tokens} tokens used this cycle
+              {billing.subscribed && billing.periodEnd
+                ? billing.endsAtPeriodEnd
+                  ? `. Your plan ends on ${day(billing.periodEnd)}`
+                  : `. Renews on ${day(billing.periodEnd)}`
+                : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -51,14 +154,15 @@ export default function BillingPage() {
                 <ArrowUpRight size={14} />
               </Button>
             )}
-            {/* Nothing to manage until there's a subscription, the Stripe
-                portal would be a dead end for a Free user. */}
-            {current.id !== "free" && (
+            {/* Only with a subscription behind the plan. Stripe's portal is
+                where the card, the invoices and cancelling live, and without
+                a subscription it has nothing to show. */}
+            {billing.subscribed && (
               <Button
                 variant="secondary"
-                onClick={() =>
-                  toast("Stripe Customer Portal opens here at launch", "info")
-                }
+                loading={busy === "portal"}
+                disabled={busy !== null}
+                onClick={openPortal}
               >
                 Manage billing
                 <ExternalLink size={13} />
@@ -92,8 +196,9 @@ export default function BillingPage() {
           ))}
         </div>
         <p className="mt-4 text-center text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-          Plan changes here are simulated for the demo. Stripe checkout arrives
-          with the backend.
+          {demo
+            ? "Plan changes here are simulated for the demo."
+            : "Payments are handled by Stripe. Cancel any time from Manage billing."}
         </p>
       </div>
 
@@ -104,6 +209,10 @@ export default function BillingPage() {
 
   function PlanCard({ plan: p }: { plan: Plan }) {
     const isCurrent = p.id === current.id;
+    /* Free cannot be bought, so for an account its card has nothing to
+       start. With a subscription the way back to Free is to cancel, which
+       happens in Stripe's portal; without one the account is already there. */
+    const viaPortal = !demo && p.price === 0 && billing.subscribed && !isCurrent;
     return (
       <Card
         className={`relative flex flex-col p-5 ${
@@ -115,20 +224,35 @@ export default function BillingPage() {
             {p.badge}
           </span>
         )}
-        <PlanBody p={p} isCurrent={isCurrent} onPick={() => setPlan(p.id)} />
+        <PlanBody
+          p={p}
+          isCurrent={isCurrent}
+          label={viaPortal ? "Manage billing" : p.cta}
+          quiet={viaPortal}
+          loading={busy === p.id || (viaPortal && busy === "portal")}
+          disabled={busy !== null || (!demo && p.price === 0 && !viaPortal)}
+          onPick={() => (viaPortal ? openPortal() : pick(p))}
+        />
       </Card>
     );
   }
-
 }
 
 function PlanBody({
   p,
   isCurrent,
+  label,
+  quiet,
+  loading,
+  disabled,
   onPick,
 }: {
   p: Plan;
   isCurrent: boolean;
+  label: string;
+  quiet: boolean;
+  loading: boolean;
+  disabled: boolean;
   onPick: () => void;
 }) {
   return (
@@ -156,15 +280,26 @@ function PlanBody({
             {f}
           </li>
         ))}
+        {/* Limits, not benefits: no tick, and heavier, so "Low-res videos"
+            is read as the thing Free holds back. */}
+        {p.limits?.map((l) => (
+          <li key={l} className="flex items-start gap-2 text-xs font-semibold">
+            <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-black/10 dark:bg-white/15">
+              <Minus size={10} strokeWidth={3} />
+            </span>
+            {l}
+          </li>
+        ))}
       </ul>
       <Button
-        variant={isCurrent ? "secondary" : "primary"}
+        variant={isCurrent || quiet ? "secondary" : "primary"}
         size="md"
         className="mt-4 w-full"
-        disabled={isCurrent}
+        loading={loading}
+        disabled={isCurrent || disabled}
         onClick={onPick}
       >
-        {isCurrent ? "Current plan" : p.cta}
+        {isCurrent ? "Current plan" : label}
       </Button>
     </div>
   );

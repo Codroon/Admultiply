@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Check } from "lucide-react";
+import { Check, Minus } from "lucide-react";
 import { fadeUp, staggerContainer, viewportOnce } from "@/lib/motion";
 
 import { PLANS, type Plan } from "@/lib/plans";
@@ -132,8 +132,8 @@ function PlanBody({
           /mo
         </span>
       </div>
-      {/* Only the two free tiers carry a line here. An empty paragraph
-          would leave a hole the same height as the text. */}
+      {/* Only Free carries a line here. An empty paragraph would leave a
+          hole the same height as the text. */}
       {plan.blurb && (
         <p
           className={`mt-1 text-xs font-medium ${
@@ -163,6 +163,24 @@ function PlanBody({
               <Check size={10} strokeWidth={3} />
             </span>
             <span>{f}</span>
+          </li>
+        ))}
+        {/* What the plan holds back, said as plainly as what it gives. A
+            tick beside "Low-res videos" would file it under benefits, so
+            these carry a bar instead and a heavier weight: it is the line
+            the client most wants a free customer to have read. */}
+        {plan.limits?.map((l) => (
+          <li key={l} className="flex items-start gap-2 text-xs font-semibold">
+            <span
+              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                highlighted
+                  ? "bg-white/25 text-white"
+                  : "bg-black/10 text-[var(--color-ink)] dark:bg-white/15 dark:text-white"
+              }`}
+            >
+              <Minus size={10} strokeWidth={3} />
+            </span>
+            <span>{l}</span>
           </li>
         ))}
       </ul>

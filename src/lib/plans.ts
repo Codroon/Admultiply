@@ -11,12 +11,22 @@ export type Plan = {
   blurb?: string;
   tokens: number;
   features: string[];
+  /** What the plan holds back. Drawn apart from the features, without the
+      tick, so a limit is never read as something you are being given. Only
+      Free has any. */
+  limits?: string[];
   cta: string;
   badge?: string;
   highlighted?: boolean;
   hd: boolean; // HD, watermark-free downloads
 };
 
+/* Free against Free Plus+ is three differences and nothing else, and the
+   client's instruction is that each one is visible and real: the watermark,
+   low res against hi res, and three tokens against five. The pipeline
+   enforces the first two from the plan stored on the account, so these lines
+   describe what a customer actually receives rather than what a browser was
+   asked to show. Free Plus+ is $9 a month, the cheapest paid plan. */
 export const PLANS: Plan[] = [
   {
     id: "free",
@@ -27,17 +37,15 @@ export const PLANS: Plan[] = [
     features: [
       "3 video tokens / month",
       "9 repurposed micro videos / month",
-      "Low-res videos",
-      "Includes AdMultiply watermark",
     ],
+    limits: ["Low-res videos", "Includes AdMultiply watermark"],
     cta: "Start Free",
     hd: false,
   },
   {
     id: "plus",
     name: "Free Plus+",
-    price: 0,
-    blurb: "Trial AdMultiply for free today",
+    price: 9,
     tokens: 5,
     features: [
       "5 video tokens / month",

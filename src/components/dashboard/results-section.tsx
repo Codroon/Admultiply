@@ -110,7 +110,7 @@ function ResultsInner({ job, title }: { job: Job; title?: string }) {
               onClick={() => download(job.id, active.id, "preview")}
             >
               <Download size={13} />
-              Watermarked{hd ? "" : " (free)"}
+              {hd ? "Watermarked" : "Low-res, watermarked (free)"}
             </Button>
             {active.downloaded && (
               <span className="inline-flex items-center gap-1.5 self-center text-xs font-semibold text-emerald-600 dark:text-emerald-400">
@@ -215,11 +215,11 @@ function ResultsInner({ job, title }: { job: Job; title?: string }) {
 
 /* ------------------------------------------------------------------------ */
 
-/* The watermark is the most visible limit of the free tier, and nothing on
-   this screen said how to be rid of it. The client asked for a prompt, and
-   it names the tier rather than saying "upgrade", because the tier that
-   removes it is itself free and that is a far easier sentence to say yes to
-   than an upgrade. */
+/* The two limits of the free tier, said where the customer is looking at
+   the result of them. Low res comes first because the client asked for it to
+   be the one nobody can miss; the watermark is visible on the video anyway.
+   It names the tier and its price rather than saying "upgrade", so the cost
+   of being rid of both is known before anything is clicked. */
 function WatermarkPrompt({ onUpgrade }: { onUpgrade: () => void }) {
   const entry = firstHdPlan();
 
@@ -230,12 +230,10 @@ function WatermarkPrompt({ onUpgrade }: { onUpgrade: () => void }) {
       </span>
       <p className="min-w-[12rem] flex-1 text-xs leading-relaxed">
         <span className="font-bold">
-          These downloads carry the AdMultiply watermark.
+          Free videos are low-res and carry the AdMultiply watermark.
         </span>{" "}
         <span className="text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-          {entry.price === 0
-            ? `${entry.name} removes it, and it costs nothing.`
-            : `${entry.name} removes it, from $${entry.price} a month.`}
+          {`${entry.name} gives you hi-res with no watermark, for $${entry.price} a month.`}
         </span>
       </p>
       <Button size="sm" className="shrink-0" onClick={onUpgrade}>

@@ -38,7 +38,7 @@ const statusOf = (job: Job): { label: string; tone: BadgeTone } => {
 };
 
 export default function LibraryPage() {
-  const { jobs, hd, markPreviewPlayed, download, openUpgrade } = useDashboard();
+  const { jobs, hd, syncing, markPreviewPlayed, download, openUpgrade } = useDashboard();
 
   const ready = jobs.filter((j) => j.stage === "ready").length;
 
@@ -53,7 +53,14 @@ export default function LibraryPage() {
         </p>
       </div>
 
-      {jobs.length === 0 ? (
+      {syncing && jobs.length === 0 ? (
+        /* The library is on its way from the server. Saying "no videos yet"
+           for the second that takes would be wrong for anyone who has some. */
+        <Card className="flex items-center justify-center px-6 py-14">
+          <Loader2 size={20} className="animate-spin text-brand-500" />
+          <span className="sr-only">Loading your library</span>
+        </Card>
+      ) : jobs.length === 0 ? (
         <Card className="flex flex-col items-center px-6 py-14 text-center">
           <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-500">
             <Layers size={24} />
@@ -205,7 +212,7 @@ function LibraryCut({
           onClick={() => onDownload(jobId, v.id, "preview")}
           className="mt-1.5 w-full text-center text-[11px] font-medium text-[var(--color-ink-muted)] underline underline-offset-2 transition-colors hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:text-white"
         >
-          Download watermarked
+          Download low-res, watermarked
         </button>
       )}
     </div>

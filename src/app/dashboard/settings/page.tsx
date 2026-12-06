@@ -10,7 +10,7 @@ import { PLANS, type PlanId } from "@/lib/plans";
 import { useDashboard } from "@/components/dashboard/dashboard-provider";
 
 export default function SettingsPage() {
-  const { userName, email, plan, setPlan, resetDemo } = useDashboard();
+  const { userName, email, plan, setPlan, resetDemo, demo } = useDashboard();
   const toast = useToast();
   const [name, setName] = useState(userName);
   const [notify, setNotify] = useState(true);
@@ -90,7 +90,9 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      {/* Demo-only controls, remove before launch */}
+      {/* Only where nobody is signed in and the plan is pretend. A real
+          account never sees these: its plan is what it has paid for. */}
+      {demo && (
       <Card className="border border-dashed border-brand-500/30 bg-brand-500/[0.03] p-5">
         <h2 className="text-sm font-bold text-brand-600 dark:text-brand-400">
           Demo controls
@@ -116,6 +118,7 @@ export default function SettingsPage() {
           </Button>
         </div>
       </Card>
+      )}
 
       {/* Log out lives here as well as in the sidebar menu, because the
           sidebar is desktop only. On a phone the sidebar is hidden and this

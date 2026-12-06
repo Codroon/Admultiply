@@ -51,13 +51,11 @@ export function UpgradeModal() {
         <div className="mt-6 flex w-full flex-col gap-2">
           <Link href="/dashboard/billing" onClick={closeUpgrade} className="w-full">
             <Button size="lg" className="w-full">
-              {entry.price === 0
-                ? `See plans, ${entry.name} is free`
-                : `See plans, from $${entry.price}/mo`}
+              {`See plans, from $${entry.price}/mo`}
             </Button>
           </Link>
           <Button variant="ghost" size="md" onClick={closeUpgrade}>
-            Keep watermarked previews
+            Keep low-res, watermarked videos
           </Button>
         </div>
       </div>

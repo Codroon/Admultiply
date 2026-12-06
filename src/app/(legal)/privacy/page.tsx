@@ -12,8 +12,9 @@ export const metadata: Metadata = {
    changes this page changes with it:
 
    - Section 4 names every outside service that touches personal data. Adding
-     one (Cloudflare R2 for storage is planned, so are analytics and error
-     monitoring) means adding it here first.
+     one (analytics and error monitoring are planned) means adding it here
+     first. Cloudflare was added on 7 December 2026, when the videos moved
+     from Railway's own disk to Cloudflare R2.
    - Section 7 says there are no analytics or advertising cookies. That is true
      today and is the reason the site needs no cookie banner. The day an
      analytics script is added, UK law (PECR) wants consent before it runs.
@@ -27,7 +28,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="13 November 2026">
+    <LegalPage title="Privacy Policy" updated="7 December 2026">
       <Section title="Who we are">
         <p>
           AdMultiply (<Term>we</Term>, <Term>us</Term>) is a business based in
@@ -134,8 +135,10 @@ export default function PrivacyPage() {
               <Term>Vercel.</Term> Hosts the website.
             </>,
             <>
-              <Term>Railway.</Term> Runs the video processing and stores your
-              uploads and micro ads.
+              <Term>Railway.</Term> Runs the video processing.
+            </>,
+            <>
+              <Term>Cloudflare.</Term> Stores your uploads and micro ads.
             </>,
             <>
               <Term>TwelveLabs.</Term> Analyses what is shown in your video.

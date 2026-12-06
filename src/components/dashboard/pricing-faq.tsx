@@ -26,7 +26,7 @@ const entry = firstHdPlan();
 const FAQS: { q: string; a: string }[] = [
   {
     q: "Can I see a demo of the product?",
-    a: "The Free plan is the demo. It gives you three tokens a month, which is three winning ads turned into nine micro-ads, with no card required. The only limits are lower resolution and an AdMultiply watermark.",
+    a: "The Free plan is the demo. It gives you three tokens a month, which is three winning ads turned into nine micro-ads, with no card required. The only limits are that the videos are low-res and carry an AdMultiply watermark.",
   },
   {
     q: "What happens if I go over my plan's monthly limit?",
@@ -50,11 +50,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "How do I get rid of the watermark?",
-    a: `Move to ${entry.name} or above. ${
-      entry.price === 0
-        ? "It costs nothing, and it also switches your exports to hi-res."
-        : `It starts at $${entry.price} a month, and it also switches your exports to hi-res.`
-    }`,
+    a: `Move to ${entry.name} or above. It is $${entry.price} a month, and it also switches your videos from low-res to hi-res.`,
   },
 ];
 

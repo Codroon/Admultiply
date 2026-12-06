@@ -5,11 +5,16 @@
    Two modes, one contract. When NEXT_PUBLIC_PIPELINE_URL is set, uploads go to
    the FastAPI service in spike/api.py and clips come back as real files,
    revealed as each render lands. Without it, the provider simulates the
-   pipeline so the deployed demo keeps working with no backend behind it.
+   pipeline so a build with no backend behind it still works.
 
-   The screens don't know which mode they're in. That's the point: when the
-   production backend (Celery, R2, Supabase) replaces the spike API, nothing
-   above this file changes. */
+   With an account, this file decides nothing that matters. It tells the
+   pipeline who is asking, and the pipeline reads the plan, takes the token,
+   and chooses which copy of each video this customer may have. The library
+   is whatever the pipeline says it is, so it is the same on every device.
+   The numbers held here are a mirror for drawing the screen with, and the
+   server's answer replaces them whenever the two disagree.
+
+   The screens don't know which mode they're in. That's the point. */
 
 import {
   createContext,
@@ -21,6 +26,7 @@ import {
   type ReactNode,
 } from "react";
 import { getPlan, type PlanId } from "@/lib/plans";
+import { supabaseBrowser } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/toast";
 
 export type Stage = "queued" | "analyzing" | "planning" | "rendering" | "ready" | "failed";
@@ -36,6 +42,10 @@ export type VariationVersion = {
   duration: string;
   /** What was asked for. null on the original. */
   instruction: string | null;
+  /** Links that save the file. Hi res is null when the plan does not
+      include it, because the pipeline never makes that link for Free. */
+  downloadHd?: string | null;
+  downloadPreview?: string | null;
 };
 
 export type Variation = {
@@ -48,6 +58,8 @@ export type Variation = {
   duration: string;
   status: "pending" | "rendering" | "ready" | "refining";
   downloaded: boolean;
+  downloadHd?: string | null;
+  downloadPreview?: string | null;
   versions: VariationVersion[];
   /** Index into versions. */
   active: number;
@@ -105,6 +117,13 @@ type Ctx = State & {
   hd: boolean;
   /** True when talking to a real pipeline rather than simulating one. */
   live: boolean;
+  /** True when nobody is signed in and the balance and plan are pretend. */
+  demo: boolean;
+  /** True until the library has arrived from the server for the first time. */
+  syncing: boolean;
+  /** Ask the server again for the plan and the balance. Resolves to the plan. */
+  refreshAccount: () => Promise<PlanId | null>;
+  billing: Billing;
   startJob: (file: File, meta: { duration: string }, opts?: JobOptions) => "ok" | "no-tokens";
   download: (jobId: string, variationId: string, kind: "hd" | "preview") => void;
   /** Re-cut one variation. Paid plans only; free opens the upgrade modal. */
@@ -155,6 +174,8 @@ type ApiVersion = {
   poster: string;
   duration_s: number;
   instruction: string | null;
+  download_hd?: string | null;
+  download_preview?: string | null;
 };
 
 type ApiVariation = {
@@ -170,6 +191,8 @@ type ApiVariation = {
   active: number;
   refines_used: number;
   refine_error?: string | null;
+  download_hd?: string | null;
+  download_preview?: string | null;
 };
 
 type ApiJob = {
@@ -184,6 +207,11 @@ type ApiJob = {
   /** A slot is null until its cut has rendered; they finish in any order. */
   variations: (ApiVariation | null)[];
   warnings: string[];
+  created_at?: string | null;
+  /** Length of the uploaded video, in seconds. */
+  source_s?: number | null;
+  /** Balance after this upload. Only on the answer to the upload itself. */
+  tokens?: number | null;
 };
 
 /* The pipeline reports finer stages than the stepper shows. */
@@ -210,6 +238,34 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 const fmtDuration = (s: number) =>
   `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+
+/* The pipeline answers with complete signed links in production and with
+   bare paths on a laptop. */
+const absolute = (url: string | null | undefined) =>
+  !url ? "" : /^https?:\/\//.test(url) ? url : PIPELINE_URL + url;
+
+/* A signed link to the same file is a different string each time it is made.
+   Keep the one already in use, or the player is handed a new address every
+   time a job is polled and starts loading the video again from the start. */
+const steady = (prev: string | undefined, next: string) =>
+  prev && next && prev.split("?")[0] === next.split("?")[0] ? prev : next;
+
+/* Who is asking. Every request to the pipeline carries the session's access
+   token, and the pipeline checks it with Supabase before it does anything.
+   getSession renews an expired token by itself, so a dashboard left open
+   overnight still uploads in the morning. */
+let authClient: ReturnType<typeof supabaseBrowser> | undefined;
+
+async function pipeline(path: string, init: RequestInit = {}): Promise<Response> {
+  if (authClient === undefined) authClient = supabaseBrowser();
+  const headers = new Headers(init.headers);
+  if (authClient) {
+    const { data } = await authClient.auth.getSession();
+    const token = data.session?.access_token;
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+  }
+  return fetch(`${PIPELINE_URL}${path}`, { ...init, headers });
+}
 
 const emptyVersions = (): Pick<Variation, "versions" | "active" | "refinesUsed"> => ({
   versions: [],
@@ -295,7 +351,7 @@ function placeholderVariations(jobId: string): Variation[] {
 }
 
 /** Merge an API snapshot into the Job the screens hold. */
-function fromApi(job: Job, api: ApiJob): Job {
+function fromApi(job: Job, api: ApiJob, downloaded?: ReadonlySet<string>): Job {
   const stage = STAGE_MAP[api.stage] ?? job.stage;
   // Slots the pipeline has not filled yet arrive as null, because the cuts
   // render in parallel and each one is placed at its own index rather than
@@ -313,20 +369,27 @@ function fromApi(job: Job, api: ApiJob): Job {
         label: d.title,
         strategy: d.strategy,
         blurb: d.logline,
-        src: PIPELINE_URL + d.url,
-        poster: d.poster ? PIPELINE_URL + d.poster : "",
+        src: steady(prev?.src, absolute(d.url)),
+        poster: steady(prev?.poster, absolute(d.poster)),
         duration: fmtDuration(d.duration_s),
         status: d.status === "refining" ? "refining" : "ready",
-        downloaded: prev?.downloaded ?? false,
-        versions: (d.versions ?? []).map((v) => ({
-          n: v.n,
-          title: v.title,
-          logline: v.logline,
-          src: PIPELINE_URL + v.url,
-          poster: v.poster ? PIPELINE_URL + v.poster : "",
-          duration: fmtDuration(v.duration_s),
-          instruction: v.instruction,
-        })),
+        downloaded: prev?.downloaded || (downloaded?.has(d.id) ?? false),
+        downloadHd: d.download_hd ? absolute(d.download_hd) : null,
+        downloadPreview: d.download_preview ? absolute(d.download_preview) : null,
+        versions: (d.versions ?? []).map((v) => {
+          const was = prev?.versions.find((x) => x.n === v.n);
+          return {
+            n: v.n,
+            title: v.title,
+            logline: v.logline,
+            src: steady(was?.src, absolute(v.url)),
+            poster: steady(was?.poster, absolute(v.poster)),
+            duration: fmtDuration(v.duration_s),
+            instruction: v.instruction,
+            downloadHd: v.download_hd ? absolute(v.download_hd) : null,
+            downloadPreview: v.download_preview ? absolute(v.download_preview) : null,
+          };
+        }),
         active: d.active ?? 0,
         refinesUsed: d.refines_used ?? 0,
         refineError: d.refine_error ?? null,
@@ -353,8 +416,28 @@ function fromApi(job: Job, api: ApiJob): Job {
     substatus: api.error ?? api.detail ?? "",
     category: api.category ? (CATEGORY_LABEL[api.category] ?? api.category) : job.category,
     product: api.product ?? job.product,
+    duration: api.source_s ? fmtDuration(api.source_s) : job.duration,
     variations,
   };
+}
+
+/** A job the server knows about and this browser has not seen yet. */
+function adopt(api: ApiJob, downloaded?: ReadonlySet<string>): Job {
+  const made = api.created_at ? Date.parse(api.created_at) : NaN;
+  const blank: Job = {
+    id: api.id,
+    fileName: api.file_name,
+    sourceUrl: null,
+    sourcePoster: "",
+    duration: "",
+    category: "",
+    product: null,
+    stage: "queued",
+    substatus: "",
+    createdAt: Number.isNaN(made) ? Date.now() : made,
+    variations: [],
+  };
+  return fromApi(blank, api, downloaded);
 }
 
 /* What to tell a customer when the pipeline says no.
@@ -378,31 +461,6 @@ async function refusal(res: Response, fallback: string): Promise<string> {
 
 const forCustomer = (e: unknown, fallback: string) =>
   e instanceof TypeError ? UNREACHABLE : e instanceof Error && e.message ? e.message : fallback;
-
-/* Moving a token, for real.
- *
- * With an account the balance lives in the database and only these two
- * database functions change it, so a refresh cannot undo a spend and two tabs
- * cannot spend the same last one. Without an account there is nothing to call
- * and the demo keeps its own count.
- *
- * Returns the new balance, or null when the move did not happen, which the
- * caller must treat as "do not start the job".
- */
-async function moveToken(action: "spend" | "refund"): Promise<number | null> {
-  try {
-    const res = await fetch("/api/account", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    const body = await res.json().catch(() => null);
-    if (!res.ok || !body?.ok) return null;
-    return typeof body.tokens === "number" ? body.tokens : null;
-  } catch {
-    return null;
-  }
-}
 
 /* ------------------------------------------------------------------------ */
 /* Demo mode: simulated pipeline                                             */
@@ -465,7 +523,26 @@ export type Account = {
   name: string;
   plan: string;
   tokens: number;
+  subscribed?: boolean;
+  periodEnd?: string | null;
+  endsAtPeriodEnd?: boolean;
 };
+
+/* What Stripe has told us about this account's subscription. */
+export type Billing = {
+  /** There is a Stripe subscription behind the plan. */
+  subscribed: boolean;
+  /** When the period that has been paid for ends, as an ISO date. */
+  periodEnd: string | null;
+  /** It stops at periodEnd instead of renewing. */
+  endsAtPeriodEnd: boolean;
+};
+
+const billingOf = (a: Account | null | undefined): Billing => ({
+  subscribed: Boolean(a?.subscribed),
+  periodEnd: a?.periodEnd ?? null,
+  endsAtPeriodEnd: Boolean(a?.endsAtPeriodEnd),
+});
 
 export function DashboardProvider({
   children,
@@ -488,9 +565,16 @@ export function DashboardProvider({
       : INITIAL_STATE
   );
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [billing, setBilling] = useState<Billing>(() => billingOf(account));
   const hasAccount = Boolean(account);
+  /* With an account and a pipeline, the library is the server's. */
+  const serverOwned = LIVE && hasAccount;
+  const [syncing, setSyncing] = useState(serverOwned);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const pollers = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map());
+  /* Which cuts this browser has saved. The one thing about a job that is
+     true of the device rather than of the account, so it stays here. */
+  const downloadedIds = useRef<Set<string>>(new Set());
 
   // hydrate from localStorage
   useEffect(() => {
@@ -498,10 +582,17 @@ export function DashboardProvider({
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<State>;
+        const revived = Array.isArray(parsed.jobs) ? parsed.jobs.map(reviveJob) : [];
+        revived.forEach((j) =>
+          j.variations.forEach((v) => v.downloaded && downloadedIds.current.add(v.id))
+        );
         const saved: State = {
           ...INITIAL_STATE,
           ...parsed,
-          jobs: Array.isArray(parsed.jobs) ? parsed.jobs.map(reviveJob) : [],
+          // A library kept in the browser belonged to one device and could
+          // be edited there. With an account it is loaded from the server
+          // below, so anything stored here is left behind.
+          jobs: serverOwned ? [] : revived,
           // The server is the authority on who this is and what they have.
           // Letting a stale local copy win here is how someone ends up looking
           // at another account's name, or at a balance they already spent.
@@ -529,7 +620,7 @@ export function DashboardProvider({
       }
     } catch {}
     setHydrated(true);
-  }, [account]);
+  }, [account, serverOwned]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -595,12 +686,37 @@ export function DashboardProvider({
     []
   );
 
+  /* Ask the server what this account has. It is the authority on both the
+     plan and the balance: a job that failed gave its token back there, and
+     a payment changed the plan there, and neither told this browser. */
+  const refreshAccount = useCallback(async (): Promise<PlanId | null> => {
+    if (!hasAccount) return null;
+    try {
+      const res = await fetch("/api/account", { cache: "no-store" });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.ok) return null;
+      const plan = body.account.plan as PlanId;
+      setState((s) => ({ ...s, plan, tokens: body.account.tokens as number }));
+      setBilling(billingOf(body.account as Account));
+      return plan;
+    } catch {
+      return null;
+    }
+  }, [hasAccount]);
+
+  /* A token that was reserved for a job that did not happen. The server has
+     already returned it; this brings the number on screen back in line. */
+  const tokenReturned = useCallback(() => {
+    if (hasAccount) void refreshAccount();
+    else setState((s) => ({ ...s, tokens: s.tokens + 1 }));
+  }, [hasAccount, refreshAccount]);
+
   const poll = useCallback(
     (jobId: string) => {
       if (pollers.current.has(jobId)) return;
       const tick = async () => {
         try {
-          const res = await fetch(`${PIPELINE_URL}/jobs/${jobId}`);
+          const res = await pipeline(`/jobs/${jobId}`);
           if (res.status === 404) {
             stopPolling(jobId);
             patchJob(jobId, { stage: "failed", substatus: "This job is no longer on the server." });
@@ -626,9 +742,7 @@ export function DashboardProvider({
             }
           } else if (api.stage === "failed") {
             stopPolling(jobId);
-            // Token reserved at submit comes back on failure, mirrors the ledger.
-            setState((s) => ({ ...s, tokens: s.tokens + 1 }));
-            if (hasAccount) void moveToken("refund");
+            tokenReturned();
             toast(api.error ?? "Processing failed", "error");
           }
         } catch {
@@ -638,12 +752,12 @@ export function DashboardProvider({
       tick();
       pollers.current.set(jobId, setInterval(tick, POLL_MS));
     },
-    [patchJob, stopPolling, toast, hasAccount]
+    [patchJob, stopPolling, toast, tokenReturned]
   );
 
   // Resume polling any job that was mid-flight when the page loaded.
   useEffect(() => {
-    if (!hydrated || !LIVE) return;
+    if (!hydrated || !LIVE || serverOwned) return;
     state.jobs
       .filter((j) => j.stage !== "ready" && j.stage !== "failed")
       .forEach((j) => poll(j.id));
@@ -651,34 +765,87 @@ export function DashboardProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
 
+  /* The library, from the server. Run when the dashboard opens and again
+     whenever the plan changes, because the links in it are made for the plan:
+     the moment a Free account becomes a paid one, the same request returns
+     hi res links to everything it already made.
+
+     A job this browser started in the last few seconds may not be in the
+     answer yet. Those are kept rather than dropped, so an upload cannot
+     vanish from the screen because the list arrived a moment before it. */
+  const loadLibrary = useCallback(async () => {
+    try {
+      const res = await pipeline("/jobs");
+      if (!res.ok) return;
+      const list = (await res.json()) as ApiJob[];
+      setState((s) => {
+        const known = new Map(s.jobs.map((j) => [j.id, j]));
+        const listed = new Set(list.map((a) => a.id));
+        const fromServer = list.map((a) => {
+          const mine = known.get(a.id);
+          return mine ? fromApi(mine, a, downloadedIds.current) : adopt(a, downloadedIds.current);
+        });
+        const justStarted = s.jobs.filter(
+          (j) => !listed.has(j.id) && j.stage !== "ready" && j.stage !== "failed"
+        );
+        return { ...s, jobs: [...justStarted, ...fromServer] };
+      });
+      list
+        .filter(
+          (a) =>
+            (a.stage !== "ready" && a.stage !== "failed") ||
+            (a.variations ?? []).some((v) => v?.status === "refining")
+        )
+        .forEach((a) => {
+          // Already known to be finished, so its toast has been and gone.
+          if (a.stage === "ready") announced.current.add(a.id);
+          poll(a.id);
+        });
+    } catch {
+      /* offline, or the pipeline is restarting: the next visit tries again */
+    } finally {
+      setSyncing(false);
+    }
+  }, [poll]);
+
+  useEffect(() => {
+    if (!hydrated || !serverOwned) return;
+    void loadLibrary();
+  }, [hydrated, serverOwned, state.plan, loadLibrary]);
+
   const startLive = useCallback(
     (job: Job, file: File, opts: JobOptions) => {
       const body = new FormData();
       body.append("file", file, file.name);
       body.append("id", job.id);
+      // Asking for captions is all this says. Whether the plan includes
+      // them, and whether the result carries a watermark, is the pipeline's
+      // decision, read from the account and not from anything sent here.
       body.append("captions", String(Boolean(opts.captions)));
-      // Free renders watermarked; paid renders clean. Decided once, at submit,
-      // the same way HD downloads are gated.
-      body.append("watermark", String(!getPlan(state.plan).hd));
 
-      fetch(`${PIPELINE_URL}/jobs`, { method: "POST", body })
+      pipeline("/jobs", { method: "POST", body })
         .then(async (res) => {
           if (!res.ok) {
             throw new Error(
               await refusal(res, "That upload didn't go through. Please try again.")
             );
           }
+          // The pipeline took the token and says what is left.
+          const api = (await res.json().catch(() => null)) as ApiJob | null;
+          if (typeof api?.tokens === "number") {
+            const left = api.tokens;
+            setState((s) => ({ ...s, tokens: left }));
+          }
           poll(job.id);
         })
         .catch((e: unknown) => {
           const message = forCustomer(e, "That upload didn't go through. Please try again.");
           patchJob(job.id, { stage: "failed", substatus: message });
-          setState((s) => ({ ...s, tokens: s.tokens + 1 }));
-          if (hasAccount) void moveToken("refund");
+          tokenReturned();
           toast(message, "error");
         });
     },
-    [state.plan, poll, patchJob, toast, hasAccount]
+    [poll, patchJob, toast, tokenReturned]
   );
 
   /* ---------------------------------------------------------------- demo */
@@ -737,18 +904,9 @@ export function DashboardProvider({
 
   const startJob = useCallback(
     (file: File, meta: { duration: string }, opts: JobOptions = {}): "ok" | "no-tokens" => {
+      // A courtesy, so nobody uploads a whole video to be told no. The
+      // pipeline checks the real balance and is the one that takes the token.
       if (state.tokens <= 0) return "no-tokens";
-
-      // With an account the spend is the database's call. It is fired here and
-      // reconciled when it answers: blocking the upload on a round trip would
-      // make the one action this product exists for feel slow, and the job
-      // itself is refunded on failure anyway.
-      if (hasAccount) {
-        void moveToken("spend").then((left) => {
-          if (left === null) return;
-          setState((s) => ({ ...s, tokens: left }));
-        });
-      }
 
       const id = `job_${Date.now().toString(36)}`;
       const job: Job = {
@@ -790,14 +948,15 @@ export function DashboardProvider({
             })),
       };
 
-      // Reserve the token at submit (refunded on failure), mirrors the ledger.
+      // Shown as spent at once; the pipeline's answer then sets the real
+      // figure, and a failure sets it back.
       setState((s) => ({ ...s, tokens: s.tokens - 1, jobs: [job, ...s.jobs] }));
 
       if (LIVE) startLive(job, file, opts);
       else startDemo(id, job.category);
       return "ok";
     },
-    [state.tokens, state.jobs.length, startLive, startDemo, hasAccount]
+    [state.tokens, state.jobs.length, startLive, startDemo]
   );
 
   const download = useCallback(
@@ -811,22 +970,41 @@ export function DashboardProvider({
       console.info("[event] variation_downloaded", { jobId, variationId, kind, plan: state.plan });
 
       const v = state.jobs.find((j) => j.id === jobId)?.variations.find((x) => x.id === variationId);
-      if (LIVE && v?.src) {
-        // Cross-origin, so the download attribute alone won't force a save;
-        // pull it as a blob and hand the browser a same-origin object URL.
-        fetch(v.src)
-          .then((r) => r.blob())
-          .then((blob) => {
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = `${v.strategy.replace(/[^\w]+/g, "-").toLowerCase()}.mp4`;
-            a.click();
-            URL.revokeObjectURL(url);
-          })
-          .catch(() => toast("Download failed, try again", "error"));
+      if (LIVE) {
+        // Which file this is was settled by the pipeline when it made the
+        // links: a Free account has no hi res link to follow.
+        const link = (kind === "hd" ? v?.downloadHd : v?.downloadPreview) ?? "";
+        if (!link) {
+          toast("Download failed, try again", "error");
+          return;
+        }
+        if (link.includes("?")) {
+          // A signed link that tells the browser to save the file under its
+          // proper name, so following it downloads without leaving the page.
+          const a = document.createElement("a");
+          a.href = link;
+          a.rel = "noopener";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } else {
+          // A laptop's plain file link would open in the tab, so it is
+          // pulled as a blob and handed over as a same origin object URL.
+          fetch(link)
+            .then((r) => r.blob())
+            .then((blob) => {
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `${(v?.strategy ?? "micro-ad").replace(/[^\w]+/g, "-").toLowerCase()}.mp4`;
+              a.click();
+              URL.revokeObjectURL(url);
+            })
+            .catch(() => toast("Download failed, try again", "error"));
+        }
       }
 
+      downloadedIds.current.add(variationId);
       setState((s) => ({
         ...s,
         anyDownloaded: true,
@@ -841,7 +1019,7 @@ export function DashboardProvider({
             : j
         ),
       }));
-      toast(kind === "hd" ? "HD download started" : "Watermarked preview download started");
+      toast(kind === "hd" ? "HD download started" : "Low-res, watermarked download started");
     },
     [state.plan, state.jobs, toast]
   );
@@ -892,7 +1070,7 @@ export function DashboardProvider({
         return;
       }
 
-      fetch(`${PIPELINE_URL}/jobs/${jobId}/variations/${index}/refine`, {
+      pipeline(`/jobs/${jobId}/variations/${index}/refine`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ intent, note }),
@@ -931,10 +1109,12 @@ export function DashboardProvider({
         duration: picked.duration,
         label: picked.title,
         blurb: picked.logline,
+        downloadHd: picked.downloadHd ?? null,
+        downloadPreview: picked.downloadPreview ?? null,
       });
 
       if (LIVE) {
-        fetch(`${PIPELINE_URL}/jobs/${jobId}/variations/${index}/version/${n}`, {
+        pipeline(`/jobs/${jobId}/variations/${index}/version/${n}`, {
           method: "POST",
         }).catch(() => {});
       }
@@ -949,18 +1129,11 @@ export function DashboardProvider({
 
   const setPlan = useCallback(
     (p: PlanId) => {
+      // The demo's own control, and only the demo's. An account's plan is
+      // what Stripe says was paid for: it is written by the payment webhook
+      // and by nothing in this browser, so here it does nothing at all.
+      if (hasAccount) return;
       setState((s) => ({ ...s, plan: p, tokens: Math.max(s.tokens, getPlan(p).tokens) }));
-      // Still the demo control it always was, real plan changes arrive with
-      // Stripe. With an account it is written to the profile so it survives a
-      // reload and a different device, which is what the client needs when she
-      // switches to Plus to try captions and re-cuts.
-      if (hasAccount) {
-        void fetch("/api/account", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ plan: p }),
-        }).catch(() => {});
-      }
       toast(`Plan switched to ${getPlan(p).name}`, "info");
     },
     [toast, hasAccount]
@@ -981,6 +1154,10 @@ export function DashboardProvider({
         ...state,
         hd: getPlan(state.plan).hd,
         live: LIVE,
+        demo: !hasAccount,
+        syncing,
+        refreshAccount,
+        billing,
         startJob,
         download,
         refine,
