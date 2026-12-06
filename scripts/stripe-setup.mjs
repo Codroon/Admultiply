@@ -71,6 +71,12 @@ const PLANS = [
 const lookupKey = (id) => `admultiply_${id}_monthly`;
 const SITE = "https://admultiply.io";
 
+/* Stripe's tax category for what is sold: software used over the internet,
+   bought by a business. The account has Managed Payments on, where Stripe is
+   the seller and works out sales tax and VAT itself, and it refuses to start
+   a checkout for a product without one. */
+const TAX_CODE = "txcd_10103001";
+
 const EVENTS = [
   "checkout.session.completed",
   "customer.subscription.created",
@@ -90,7 +96,13 @@ async function ensurePrice(plan) {
   ).data[0];
 
   if (existing && existing.unit_amount === plan.usd * 100 && existing.currency === "usd") {
-    console.log(`  ${plan.name.padEnd(12)} $${plan.usd}/mo  already there`);
+    const product = typeof existing.product === "object" ? existing.product : null;
+    if (product && product.tax_code !== TAX_CODE && (product.tax_code?.id ?? null) !== TAX_CODE) {
+      await stripe.products.update(product.id, { tax_code: TAX_CODE });
+      console.log(`  ${plan.name.padEnd(12)} $${plan.usd}/mo  already there, tax category added`);
+    } else {
+      console.log(`  ${plan.name.padEnd(12)} $${plan.usd}/mo  already there`);
+    }
     return existing;
   }
 
@@ -108,8 +120,11 @@ async function ensurePrice(plan) {
     product = await stripe.products.create({
       name: `AdMultiply ${plan.name}`,
       description: `${plan.tokens} video tokens a month. Hi-res videos, no watermark.`,
+      tax_code: TAX_CODE,
       metadata: { plan: plan.id, app: "admultiply" },
     });
+  } else if ((product.tax_code?.id ?? product.tax_code) !== TAX_CODE) {
+    await stripe.products.update(product.id, { tax_code: TAX_CODE });
   }
 
   // A price cannot be edited. A new one is made and the lookup key moves to

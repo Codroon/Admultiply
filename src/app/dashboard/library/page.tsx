@@ -94,7 +94,7 @@ export default function LibraryPage() {
                         {job.fileName}
                       </p>
                       <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                        {new Date(job.createdAt).toLocaleDateString(undefined, {
+                        {new Date(job.createdAt).toLocaleDateString("en-GB", {
                           month: "short",
                           day: "numeric",
                         })}

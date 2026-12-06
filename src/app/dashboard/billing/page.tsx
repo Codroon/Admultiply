@@ -15,11 +15,16 @@ const UNREACHABLE = "We couldn't reach AdMultiply. Check your connection and try
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/* A fixed locale and time zone, so the server and the browser write the same
+   date. With the browser's own, a subscriber's renewal date was "Jan 6, 2027"
+   on the server and "6 Jan 2027" in a UK browser, and React threw the page's
+   first render away over the difference. */
 const day = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, {
+  new Date(iso).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: "UTC",
   });
 
 /* Ask one of our own billing routes for an address on Stripe, and go there.
