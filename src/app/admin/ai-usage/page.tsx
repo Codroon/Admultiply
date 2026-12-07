@@ -2,329 +2,203 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { Coins, Flame, TrendingUp } from "lucide-react";
+import { BarChart3, Coins } from "lucide-react";
 import { useAdmin } from "@/components/admin/admin-provider";
 import { ShareBar } from "@/components/admin/chart";
-import {
-  Meter,
-  Panel,
-  PanelHeader,
-  SectionTitle,
-  StatTile,
-} from "@/components/admin/primitives";
+import { EmptyState, Meter, Panel, PanelHeader, SectionTitle, StatTile } from "@/components/admin/primitives";
 import { Badge } from "@/components/ui/badge";
 import { getPlan } from "@/lib/plans";
-import {
-  COST_BASELINE_CENTS,
-  costStats,
-  dailySeries,
-  flywheelStats,
-  fmtCents,
-  fmtNum,
-} from "@/lib/admin-stats";
+import { contentStats, costStats, dailySeries, fmtCents, fmtElapsed, fmtNum } from "@/lib/admin-stats";
 
-const PROVIDER_COLORS = [
-  "bg-brand-500",
-  "bg-brand-300",
-  "bg-sky-400",
-  "bg-emerald-400",
-  "bg-zinc-400",
-];
+const PROVIDER_COLORS = ["bg-brand-500", "bg-brand-300", "bg-sky-400", "bg-emerald-400", "bg-zinc-400"];
+const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
+const DAYS = 30;
 
 export default function AiUsagePage() {
-  const { jobs, users, ledger } = useAdmin();
+  const { jobs, users, ledger, now, href } = useAdmin();
 
-  const cost = useMemo(() => costStats(jobs, users, ledger), [jobs, users, ledger]);
-  const fly = useMemo(() => flywheelStats(jobs), [jobs]);
-  const series = useMemo(() => dailySeries(jobs, 14), [jobs]);
-
-  const drift = cost.costPerVideo - COST_BASELINE_CENTS;
-  const overBaseline = cost.costPerVideo > COST_BASELINE_CENTS * 1.15;
+  const cost = useMemo(() => costStats(jobs, users, ledger, now, DAYS), [jobs, users, ledger, now]);
+  const made = useMemo(() => contentStats(jobs.filter((j) => j.createdAt >= now - DAYS * 86_400_000)), [jobs, now]);
+  const series = useMemo(() => dailySeries(jobs, 14, now), [jobs, now]);
+  const freePlan = getPlan("free");
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Spend */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile label="AI spend today" value={fmtCents(cost.spendToday)} hint="TwelveLabs and OpenAI" series={series.map((d) => d.costCents)} />
+        <StatTile label={`AI spend, ${DAYS} days`} value={fmtCents(cost.spendPeriod)} hint={`${fmtNum(cost.videosPeriod)} uploads finished`} />
         <StatTile
-          label="Spend today"
-          value={fmtCents(cost.spendToday)}
-          hint="All providers"
-          series={series.map((d) => d.costCents)}
-        />
-        <StatTile
-          label="Spend this cycle"
-          value={fmtCents(cost.spendCycle)}
-          hint={`${fmtNum(cost.videosCycle)} videos delivered`}
-        />
-        <StatTile
-          label="Cost per video"
-          value={fmtCents(cost.costPerVideo)}
-          hint={`${drift >= 0 ? "+" : ""}${drift.toFixed(1)}¢ vs ${fmtCents(
-            COST_BASELINE_CENTS
-          )} baseline`}
-          tone={overBaseline ? "danger" : "success"}
+          label="Per finished upload"
+          value={cost.videosPeriod ? fmtCents(cost.costPerVideo) : "None yet"}
+          hint={cost.avgSeconds ? `${fmtElapsed(cost.avgSeconds * 1000)} each on average` : undefined}
         />
         <StatTile
           label="Spent on failures"
           value={fmtCents(cost.wasted)}
-          hint="Renders nobody received"
-          tone={cost.wasted > cost.spendCycle * 0.05 ? "danger" : "neutral"}
+          hint="AI calls for uploads that failed"
+          tone={cost.spendPeriod && cost.wasted > cost.spendPeriod * 0.05 ? "danger" : "neutral"}
         />
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        {/* Provider split */}
         <Panel className="xl:col-span-2">
-          <PanelHeader
-            title="Where the money goes"
-            subtitle="Current billing cycle, by provider"
-          />
+          <PanelHeader title="Where the money goes" subtitle={`Last ${DAYS} days, by AI call, as the pipeline priced each one`} />
           <div className="p-4">
-            <ShareBar
-              segments={cost.providers.map((p, i) => ({
-                label: p.label,
-                value: p.cents,
-                color: PROVIDER_COLORS[i % PROVIDER_COLORS.length],
-              }))}
-            />
-            <ul className="mt-4 flex flex-col gap-2.5">
-              {cost.providers.map((p, i) => (
-                <li key={p.provider} className="flex items-center gap-3">
-                  <span
-                    className={`h-2.5 w-2.5 shrink-0 rounded-[3px] ${
-                      PROVIDER_COLORS[i % PROVIDER_COLORS.length]
-                    }`}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-                    {p.label}
-                  </span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                    {fmtNum(p.calls)} calls
-                  </span>
-                  <span className="w-20 shrink-0 text-right text-[13px] font-semibold tabular-nums">
-                    {fmtCents(p.cents)}
-                  </span>
-                  <span className="w-12 shrink-0 text-right text-[11px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                    {p.share.toFixed(0)}%
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-4 rounded-lg bg-black/[0.03] px-3 py-2 text-[11px] leading-relaxed text-[var(--color-ink-muted)] dark:bg-white/[0.04] dark:text-[var(--color-ink-dark-muted)]">
-              TwelveLabs indexing dominates the bill by design, it is the one call
-              that scales with source duration. Capping accepted length at 1:30 is
-              the single most effective cost control we have.
+            {cost.providers.length === 0 ? (
+              <EmptyState icon={<BarChart3 size={18} />} title="No AI calls recorded yet" detail="Each finished upload records what its calls cost." />
+            ) : (
+              <>
+                <ShareBar
+                  segments={cost.providers.map((p, i) => ({
+                    label: p.label,
+                    value: p.cents,
+                    color: PROVIDER_COLORS[i % PROVIDER_COLORS.length],
+                  }))}
+                />
+                <ul className="mt-4 flex flex-col gap-2.5">
+                  {cost.providers.map((p, i) => (
+                    <li key={p.provider} className="flex items-center gap-3">
+                      <span className={`h-2.5 w-2.5 shrink-0 rounded-[3px] ${PROVIDER_COLORS[i % PROVIDER_COLORS.length]}`} />
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{p.label}</span>
+                      <span className={`hidden shrink-0 text-[11px] tabular-nums sm:inline ${muted}`}>
+                        {fmtNum(p.calls)} calls{p.cached ? `, ${fmtNum(p.cached)} from cache` : ""}
+                      </span>
+                      <span className="w-16 shrink-0 text-right text-[13px] font-semibold tabular-nums">{fmtCents(p.cents)}</span>
+                      <span className={`w-10 shrink-0 text-right text-[11px] tabular-nums ${muted}`}>{p.share.toFixed(0)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <p className={`mt-4 rounded-lg bg-black/[0.03] px-3 py-2 text-[11px] leading-relaxed dark:bg-white/[0.04] ${muted}`}>
+              TwelveLabs is priced by the minute of video it watches, so it grows with the length of what people upload.
+              The OpenAI calls are priced by the words in and out. A call answered from the pipeline&apos;s cache costs
+              nothing. Railway, storage and email are billed separately and are not in these figures.
             </p>
           </div>
         </Panel>
 
-        {/* Free tier burn */}
         <Panel className="flex flex-col">
-          <PanelHeader title="Free-tier burn" subtitle="Acquisition cost, this cycle" />
+          <PanelHeader title="Free accounts" subtitle={`What they cost, last ${DAYS} days`} />
           <div className="flex flex-1 flex-col p-4">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-bold tabular-nums tracking-tight">
-                {fmtCents(cost.freeBurn)}
-              </span>
-              <Badge tone="neutral">{fmtNum(cost.freeUsers)} free users</Badge>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-3xl font-bold tabular-nums tracking-tight">{fmtCents(cost.freeBurn)}</span>
+              <Badge>{fmtNum(cost.freeUsers)} on Free</Badge>
             </div>
-            <p className="mt-1 text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-              {fmtCents(cost.freeBurn / Math.max(1, cost.freeUsers))} per free user ·
-              3 tokens granted monthly
+            <p className={`mt-1 text-[11px] ${muted}`}>
+              {fmtCents(cost.freeBurn / Math.max(1, cost.freeUsers))} per free account, {freePlan.tokens} tokens each a month
             </p>
 
             <div className="mt-4 flex flex-col gap-2.5 border-t border-[var(--color-border-subtle)] pt-3.5 dark:border-[var(--color-border-dark-subtle)]">
-              <SectionTitle>Token movement</SectionTitle>
-              <TokenRow label="Granted" value={cost.granted} tone="neutral" />
-              <TokenRow label="Consumed" value={cost.consumed} tone="brand" />
-              <TokenRow label="Refunded on failure" value={cost.refunded} tone="warning" />
-              <TokenRow label="Admin adjustments" value={cost.adjusted} tone="info" />
+              <SectionTitle hint="Everyone">Tokens, last {DAYS} days</SectionTitle>
+              <TokenRow label="Given (refills, signups, plans)" value={cost.granted} tone="neutral" />
+              <TokenRow label="Used on uploads" value={cost.consumed} tone="brand" />
+              <TokenRow label="Returned after a failure" value={cost.refunded} tone="warning" />
+              <TokenRow label="Staff changes, net" value={cost.adjusted} tone="info" signed />
             </div>
-            <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-              Every figure here is a SUM over the append-only token ledger, so it
-              always reconciles with individual balances.
+            <p className={`mt-auto pt-3 text-[10px] leading-relaxed ${muted}`}>
+              Added up from the token history, which the database writes on every change to a balance.
             </p>
           </div>
         </Panel>
       </div>
 
-      {/* ---------------------------------------------------------------- */}
-      {/* The flywheel                                                     */}
-      {/* ---------------------------------------------------------------- */}
+      {/* What gets made */}
       <div>
         <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 text-[13px] font-bold tracking-tight">
-            <TrendingUp size={14} className="text-brand-500" />
-            Creative intelligence
-          </h2>
-          <span className="text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-            {fmtNum(fly.labelledJobs)} labelled jobs · {fmtNum(fly.totalDownloaded)} human
-            preferences captured
+          <h2 className="text-[13px] font-bold tracking-tight">What gets made</h2>
+          <span className={`text-[11px] ${muted}`}>
+            {fmtNum(made.ready)} finished uploads, {fmtNum(made.variations)} micro-ads, last {DAYS} days
           </span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
           <Panel className="xl:col-span-2">
-            <PanelHeader
-              title="Which strategy wins"
-              subtitle="Share of generated variations the customer actually downloaded"
-            />
+            <PanelHeader title="Cut styles the planner chose" subtitle="How often each kind of cut was made" />
             <div className="flex flex-col gap-3.5 p-4">
-              {fly.byStrategy.map((s, i) => (
-                <div key={s.strategy}>
+              {made.strategies.length === 0 && <p className={`py-6 text-center text-[12px] ${muted}`}>Nothing finished in this period.</p>}
+              {made.strategies.slice(0, 8).map(([name, n], i) => (
+                <div key={name}>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="flex items-center gap-2 text-[13px] font-semibold">
-                      {i === 0 && <Flame size={12} className="text-brand-500" />}
-                      {s.strategy}
-                    </span>
-                    <span className="text-[13px] font-bold tabular-nums">
-                      {s.winRate.toFixed(1)}%
+                    <span className="truncate text-[13px] font-semibold">{name}</span>
+                    <span className="shrink-0 text-[13px] font-bold tabular-nums">
+                      {n}
+                      <span className={`ml-1.5 text-[11px] font-normal ${muted}`}>
+                        {((n / Math.max(1, made.variations)) * 100).toFixed(0)}%
+                      </span>
                     </span>
                   </div>
-                  <Meter
-                    value={s.winRate}
-                    max={Math.max(...fly.byStrategy.map((x) => x.winRate)) || 1}
-                    tone={i === 0 ? "brand" : "neutral"}
-                    className="mt-1.5"
-                  />
-                  <p className="mt-1 text-[10px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                    {fmtNum(s.downloaded)} kept of {fmtNum(s.generated)} generated
-                  </p>
+                  <Meter value={n} max={made.strategies[0][1]} tone={i === 0 ? "brand" : "neutral"} className="mt-1.5" />
                 </div>
               ))}
-
-              <div className="mt-1 rounded-lg bg-brand-500/[0.06] px-3 py-2.5 ring-1 ring-brand-500/15">
-                <p className="text-[11px] font-bold text-brand-700 dark:text-brand-300">
-                  This is the moat
-                </p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                  Every download is a human judging which cut of an ad is worth
-                  running. Feed that back into prompt selection and the model gets
-                  better at the specific job of ad repurposing, something no
-                  general-purpose model has data for.
-                </p>
-              </div>
             </div>
           </Panel>
 
           <div className="flex flex-col gap-4">
             <Panel className="p-4">
               <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                Output quality
+                How people use them
               </p>
               <div className="mt-2.5 flex flex-col gap-3">
-                <div>
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-[12px] font-medium">
-                      Jobs with at least one keeper
-                    </span>
-                    <span className="text-[15px] font-bold tabular-nums">
-                      {fly.keeperRate.toFixed(0)}%
-                    </span>
-                  </div>
-                  <Meter value={fly.keeperRate} max={100} className="mt-1.5" />
-                  <p className="mt-1 text-[10px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                    The honest read on whether the product works.
-                  </p>
-                </div>
-                <div>
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-[12px] font-medium">
-                      Variation download rate
-                    </span>
-                    <span className="text-[15px] font-bold tabular-nums">
-                      {fly.downloadRate.toFixed(0)}%
-                    </span>
-                  </div>
-                  <Meter value={fly.downloadRate} max={100} tone="neutral" className="mt-1.5" />
+                <Fact
+                  label="Micro-ads re-cut at least once"
+                  value={`${made.recutRate.toFixed(0)}%`}
+                  meter={made.recutRate}
+                  note={`${fmtNum(made.recut)} of ${fmtNum(made.variations)}. A high share can mean the first cut is missing the mark.`}
+                />
+                <Fact
+                  label="Uploads with captions"
+                  value={`${made.ready ? ((made.withCaptions / made.ready) * 100).toFixed(0) : 0}%`}
+                  meter={made.ready ? (made.withCaptions / made.ready) * 100 : 0}
+                />
+                <div className="flex items-baseline justify-between">
+                  <span className="text-[12px] font-medium">Average micro-ad length</span>
+                  <span className="text-[15px] font-bold tabular-nums">{made.avgLength ? `${made.avgLength.toFixed(0)}s` : "?"}</span>
                 </div>
               </div>
             </Panel>
 
-            <Panel className="p-4">
-              <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                Position bias check
-              </p>
-              <div className="mt-2.5 flex flex-col gap-2">
-                {fly.bySlot.map((s) => (
-                  <div key={s.slot} className="flex items-center gap-2.5">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-black/[0.06] text-[10px] font-bold dark:bg-white/10">
-                      {s.slot}
-                    </span>
-                    <Meter value={s.winRate} max={100} tone="neutral" className="flex-1" />
-                    <span className="w-10 shrink-0 text-right text-[11px] font-semibold tabular-nums">
-                      {s.winRate.toFixed(0)}%
-                    </span>
-                  </div>
+            <Panel>
+              <PanelHeader title="By category" subtitle="What the AI decided each upload was" />
+              <ul className="divide-y divide-[var(--color-border-subtle)] dark:divide-[var(--color-border-dark-subtle)]">
+                {made.categories.length === 0 && <li className={`px-4 py-4 text-center text-[11px] ${muted}`}>None yet</li>}
+                {made.categories.slice(0, 6).map(([c, n]) => (
+                  <li key={c} className="flex items-center gap-3 px-4 py-2">
+                    <span className="min-w-0 flex-1 truncate text-[12px] font-medium capitalize">{c}</span>
+                    <span className="shrink-0 text-[12px] font-semibold tabular-nums">{n}</span>
+                  </li>
                 ))}
-              </div>
-              <p className="mt-2 text-[10px] leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                Slot 1 winning more often may be quality or may just be it being
-                first. Worth randomising order before trusting the strategy numbers.
-              </p>
+              </ul>
             </Panel>
           </div>
         </div>
       </div>
 
-      {/* Category + heavy users */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Panel>
-          <PanelHeader
-            title="By category"
-            subtitle="Which verticals the product serves best"
-          />
-          <ul className="divide-y divide-[var(--color-border-subtle)] dark:divide-[var(--color-border-dark-subtle)]">
-            {fly.categories.map((c) => (
-              <li key={c.category} className="flex items-center gap-3 px-4 py-2.5">
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-                  {c.category}
-                </span>
-                <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                  {fmtNum(c.jobs)} jobs
-                </span>
-                <Badge tone="neutral">{c.bestStrategy}</Badge>
-                <span className="w-11 shrink-0 text-right text-[13px] font-semibold tabular-nums">
-                  {c.winRate.toFixed(0)}%
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-
-        <Panel>
-          <PanelHeader
-            title="Heaviest cost this cycle"
-            subtitle="Spots abuse and unprofitable accounts before the invoice does"
-          />
+      <Panel>
+        <PanelHeader title={`Highest AI cost, last ${DAYS} days`} subtitle="Shows heavy use and accounts that cost more than they pay" />
+        {cost.topSpenders.length === 0 ? (
+          <p className={`px-4 py-6 text-center text-[12px] ${muted}`}>No uploads in this period.</p>
+        ) : (
           <ul className="divide-y divide-[var(--color-border-subtle)] dark:divide-[var(--color-border-dark-subtle)]">
             {cost.topSpenders.map((s) => {
               const u = s.user!;
               const revenue = getPlan(u.plan).price * 100;
-              const upsideDown = revenue > 0 && s.cents > revenue;
+              const upsideDown = s.cents > revenue;
               return (
                 <li key={u.id}>
                   <Link
-                    href={`/admin/users?user=${u.id}`}
+                    href={href(`/users?user=${u.id}`)}
                     className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[12px] font-semibold">{u.name}</p>
-                      <p className="truncate text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                        {u.email}
-                      </p>
+                      <p className={`truncate text-[11px] ${muted}`}>{u.email}</p>
                     </div>
-                    <Badge tone={u.plan === "free" ? "neutral" : "brand"}>
-                      {getPlan(u.plan).name}
-                    </Badge>
-                    <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                      {s.jobs} jobs
+                    <Badge tone={u.plan === "free" ? "neutral" : "brand"}>{getPlan(u.plan).name}</Badge>
+                    <span className={`hidden shrink-0 text-[11px] tabular-nums sm:inline ${muted}`}>
+                      {s.jobs} upload{s.jobs === 1 ? "" : "s"}
                     </span>
-                    <span
-                      className={`w-14 shrink-0 text-right text-[13px] font-semibold tabular-nums ${
-                        upsideDown ? "text-red-600 dark:text-red-400" : ""
-                      }`}
-                    >
+                    <span className={`w-14 shrink-0 text-right text-[13px] font-semibold tabular-nums ${upsideDown ? "text-red-600 dark:text-red-400" : ""}`}>
                       {fmtCents(s.cents)}
                     </span>
                   </Link>
@@ -332,11 +206,24 @@ export default function AiUsagePage() {
               );
             })}
           </ul>
-          <p className="border-t border-[var(--color-border-subtle)] px-4 py-2 text-[10px] text-[var(--color-ink-muted)] dark:border-[var(--color-border-dark-subtle)] dark:text-[var(--color-ink-dark-muted)]">
-            Red means AI cost has exceeded that account&apos;s monthly revenue.
-          </p>
-        </Panel>
+        )}
+        <p className={`border-t border-[var(--color-border-subtle)] px-4 py-2 text-[10px] dark:border-[var(--color-border-dark-subtle)] ${muted}`}>
+          Red means the AI cost is more than that account&apos;s plan price for a month.
+        </p>
+      </Panel>
+    </div>
+  );
+}
+
+function Fact({ label, value, meter, note }: { label: string; value: string; meter: number; note?: string }) {
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[12px] font-medium">{label}</span>
+        <span className="text-[15px] font-bold tabular-nums">{value}</span>
       </div>
+      <Meter value={meter} max={100} tone="neutral" className="mt-1.5" />
+      {note && <p className={`mt-1 text-[10px] leading-relaxed ${muted}`}>{note}</p>}
     </div>
   );
 }
@@ -345,10 +232,12 @@ function TokenRow({
   label,
   value,
   tone,
+  signed = false,
 }: {
   label: string;
   value: number;
   tone: "neutral" | "brand" | "warning" | "info";
+  signed?: boolean;
 }) {
   const color = {
     neutral: "text-[var(--color-ink)] dark:text-white",
@@ -359,11 +248,12 @@ function TokenRow({
 
   return (
     <div className="flex items-center justify-between gap-3">
-      <span className="flex items-center gap-1.5 text-[12px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
+      <span className={`flex items-center gap-1.5 text-[12px] ${muted}`}>
         <Coins size={11} className="opacity-50" />
         {label}
       </span>
       <span className={`text-[13px] font-bold tabular-nums ${color}`}>
+        {signed && value > 0 ? "+" : ""}
         {fmtNum(value)}
       </span>
     </div>

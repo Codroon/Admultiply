@@ -16,7 +16,8 @@ export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
   const code = searchParams.get("code");
   const raw = searchParams.get("next") ?? "/dashboard";
-  const next = raw.startsWith("/") && !raw.startsWith("//") ? raw : "/dashboard";
+  // "/\" counts too: browsers read it as "//", the start of another site.
+  const next = raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\") ? raw : "/dashboard";
 
   // Supabase reports its own failures here, an expired link being the common
   // one. Say so plainly rather than bouncing to a login that looks broken.

@@ -179,12 +179,13 @@ const STATUS_COLOR: Record<ServiceStatus, string> = {
   operational: "bg-emerald-500",
   degraded: "bg-amber-500",
   down: "bg-red-500",
+  unknown: "bg-zinc-400 dark:bg-zinc-500",
 };
 
 export function StatusDot({ status, pulse = false }: { status: ServiceStatus; pulse?: boolean }) {
   return (
     <span className="relative flex h-2 w-2 shrink-0">
-      {pulse && status !== "operational" && (
+      {pulse && (status === "degraded" || status === "down") && (
         <span
           className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${STATUS_COLOR[status]}`}
         />

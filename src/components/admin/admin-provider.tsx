@@ -1,43 +1,45 @@
 "use client";
 
-/* Mocked data layer for the admin demo.
+/* The admin's data, as the server read it for this page load, and the four
+   things staff can change.
 
-   Mirrors the real backend contract in src/lib/admin-types.ts, so wiring
-   FastAPI later replaces this file's internals without touching a screen.
-   Every mutating action here corresponds to an audited API call. */
+   The snapshot comes from src/lib/admin-data.ts through the admin layout.
+   Each action is a server action (src/app/admin/actions.ts) that checks the
+   caller is staff, writes to the database and refreshes the page, so what is
+   on screen afterwards is the database's own answer and never a guess made
+   in the browser. */
 
 import {
   createContext,
   useCallback,
   useContext,
   useMemo,
-  useRef,
   useState,
+  useTransition,
   type ReactNode,
 } from "react";
 import { useToast } from "@/components/ui/toast";
-import { ADMIN, JOBS, LEDGER, NOW, QUEUE, SERVICES, USERS, WAITLIST } from "@/lib/admin-mock";
-import type {
-  AdminJob,
-  AdminUser,
-  LedgerEntry,
-  ServiceHealth,
-} from "@/lib/admin-types";
+import type { AdminSnapshot } from "@/lib/admin-types";
+import {
+  adjustTokens as adjustTokensAction,
+  refundJob as refundJobAction,
+  retryJob as retryJobAction,
+  setSuspended as setSuspendedAction,
+} from "@/app/admin/actions";
 
-type Ctx = {
-  admin: typeof ADMIN;
-  users: AdminUser[];
-  jobs: AdminJob[];
-  ledger: LedgerEntry[];
-  waitlist: typeof WAITLIST;
-  services: ServiceHealth[];
-  queue: typeof QUEUE;
-  now: number;
+type Ctx = AdminSnapshot & {
+  /** "" on the admin's own address, "/admin" on the main site. */
+  base: string;
+  href: (path: string) => string;
+  /** The customer site, "" when it is this same address. */
+  customerSite: string;
+  /** An action is on its way to the server. */
+  busy: boolean;
 
   adjustTokens: (userId: string, delta: number, note: string) => void;
   setSuspended: (userId: string, suspended: boolean) => void;
   retryJob: (jobId: string) => void;
-  refundToken: (jobId: string) => void;
+  refundToken: (jobId: string, note?: string) => void;
 
   paletteOpen: boolean;
   setPaletteOpen: (open: boolean) => void;
@@ -51,134 +53,68 @@ export const useAdmin = () => {
   return ctx;
 };
 
-export function AdminProvider({ children }: { children: ReactNode }) {
+export function AdminProvider({
+  snapshot,
+  base,
+  customerSite,
+  children,
+}: {
+  snapshot: AdminSnapshot;
+  base: string;
+  customerSite: string;
+  children: ReactNode;
+}) {
   const toast = useToast();
-  const [users, setUsers] = useState<AdminUser[]>(USERS);
-  const [jobs, setJobs] = useState<AdminJob[]>(JOBS);
-  const [ledger, setLedger] = useState<LedgerEntry[]>(LEDGER);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const ledgerSeq = useRef(0);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const [busy, start] = useTransition();
 
-  /* Every adjustment is a ledger row, never a mutated balance. The audit
-     trail is a consequence of the data model, not a separate feature. */
+  const run = useCallback(
+    (work: () => Promise<{ ok: boolean; message: string }>) => {
+      start(async () => {
+        try {
+          const r = await work();
+          toast(r.message, r.ok ? "success" : "error");
+        } catch {
+          toast("That did not go through. Check your connection and try again.", "error");
+        }
+      });
+    },
+    [toast]
+  );
+
   const adjustTokens = useCallback(
-    (userId: string, delta: number, note: string) => {
-      if (!delta) return;
-      setLedger((l) => [
-        {
-          id: `led_adj_${ledgerSeq.current++}`,
-          userId,
-          delta,
-          reason: "admin_adjust",
-          jobId: null,
-          adminId: ADMIN.id,
-          note: note || "Manual adjustment",
-          createdAt: NOW,
-        },
-        ...l,
-      ]);
-      toast(
-        `${delta > 0 ? "Granted" : "Removed"} ${Math.abs(delta)} token${
-          Math.abs(delta) === 1 ? "" : "s"
-        }`
-      );
-    },
-    [toast]
+    (userId: string, delta: number, note: string) => run(() => adjustTokensAction(userId, delta, note)),
+    [run]
   );
-
   const setSuspended = useCallback(
-    (userId: string, suspended: boolean) => {
-      setUsers((us) =>
-        us.map((u) =>
-          u.id === userId ? { ...u, status: suspended ? "suspended" : "active" } : u
-        )
-      );
-      toast(suspended ? "Account suspended" : "Account reactivated", suspended ? "error" : "success");
-    },
-    [toast]
+    (userId: string, suspended: boolean) => run(() => setSuspendedAction(userId, suspended)),
+    [run]
   );
-
-  /* Retry re-runs the pipeline at our cost, the customer's token was already
-     returned when the job failed, so we don't charge them twice. */
-  const retryJob = useCallback(
-    (jobId: string) => {
-      setJobs((js) =>
-        js.map((j) =>
-          j.id === jobId
-            ? {
-                ...j,
-                stage: "queued",
-                errorCode: null,
-                errorMessage: null,
-                retryCount: j.retryCount + 1,
-                finishedAt: null,
-                stages: j.stages.map((s, i) => ({
-                  ...s,
-                  status: i === 0 ? "running" : "pending",
-                })),
-              }
-            : j
-        )
-      );
-      toast("Job requeued, worker will pick it up shortly", "info");
-
-      timers.current.push(
-        setTimeout(() => {
-          setJobs((js) =>
-            js.map((j) =>
-              j.id === jobId
-                ? {
-                    ...j,
-                    stage: "ready",
-                    finishedAt: NOW,
-                    stages: j.stages.map((s) => ({ ...s, status: "done" })),
-                    variations: j.variations.map((v) => ({ ...v, status: "ready" })),
-                  }
-                : j
-            )
-          );
-          toast("Retry succeeded, 3 variations delivered");
-        }, 2600)
-      );
-    },
-    [toast]
-  );
-
+  const retryJob = useCallback((jobId: string) => run(() => retryJobAction(jobId)), [run]);
   const refundToken = useCallback(
-    (jobId: string) => {
-      const job = jobs.find((j) => j.id === jobId);
-      if (!job || job.tokenRefunded) return;
+    (jobId: string, note = "") => run(() => refundJobAction(jobId, note)),
+    [run]
+  );
 
-      setJobs((js) => js.map((j) => (j.id === jobId ? { ...j, tokenRefunded: true } : j)));
-      setLedger((l) => [
-        {
-          id: `led_ref_${ledgerSeq.current++}`,
-          userId: job.userId,
-          delta: 1,
-          reason: "job_refund",
-          jobId,
-          adminId: ADMIN.id,
-          note: "Manual refund by admin",
-          createdAt: NOW,
-        },
-        ...l,
-      ]);
-      toast("Token returned to the customer");
+  // Pages link by section ("/users?user=..."), and this puts the address's
+  // prefix in front: none on the admin's own address, /admin on the main one.
+  const href = useCallback(
+    (path: string) => {
+      if (!base) return path;
+      if (path === "/") return base;
+      if (path.startsWith("/?") || path.startsWith("/#")) return base + path.slice(1);
+      return base + path;
     },
-    [jobs, toast]
+    [base]
   );
 
   const value = useMemo<Ctx>(
     () => ({
-      admin: ADMIN,
-      users,
-      jobs,
-      ledger,
-      waitlist: WAITLIST,
-      services: SERVICES,
-      queue: QUEUE,
-      now: NOW,
+      ...snapshot,
+      base,
+      href,
+      customerSite,
+      busy,
       adjustTokens,
       setSuspended,
       retryJob,
@@ -186,7 +122,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       paletteOpen,
       setPaletteOpen,
     }),
-    [users, jobs, ledger, adjustTokens, setSuspended, retryJob, refundToken, paletteOpen]
+    [snapshot, base, href, customerSite, busy, adjustTokens, setSuspended, retryJob, refundToken, paletteOpen]
   );
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;

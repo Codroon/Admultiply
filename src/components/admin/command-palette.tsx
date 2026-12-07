@@ -1,6 +1,6 @@
 "use client";
 
-/* ⌘K, jump to any user, job or screen without touching the mouse.
+/* Ctrl K (or Cmd K), jump to any user, job or screen without the mouse.
 
    This is the difference between an admin panel and a *tool*. The support
    loop is "customer emails → find them → find their job → fix it", and typing
@@ -34,18 +34,18 @@ type Item = {
 };
 
 const PAGES: Item[] = [
-  { id: "p-overview", label: "Overview", hint: "Platform pulse & alerts", icon: <Gauge size={15} />, href: "/admin", group: "Go to" },
-  { id: "p-users", label: "Users", hint: "Accounts, tokens, suspension", icon: <Users size={15} />, href: "/admin/users", group: "Go to" },
-  { id: "p-jobs", label: "Jobs", hint: "Pipeline, failures, retries", icon: <Film size={15} />, href: "/admin/jobs", group: "Go to" },
-  { id: "p-ai", label: "AI Usage & Cost", hint: "Spend, tokens, flywheel", icon: <BarChart3 size={15} />, href: "/admin/ai-usage", group: "Go to" },
-  { id: "p-billing", label: "Billing", hint: "MRR, plans, Stripe", icon: <CreditCard size={15} />, href: "/admin/billing", group: "Go to" },
-  { id: "p-waitlist", label: "Waitlist", hint: "Pre-launch signups", icon: <ListChecks size={15} />, href: "/admin/waitlist", group: "Go to" },
+  { id: "p-overview", label: "Overview", hint: "Alerts, today, health", icon: <Gauge size={15} />, href: "/", group: "Go to" },
+  { id: "p-users", label: "Users", hint: "Accounts, tokens, suspension", icon: <Users size={15} />, href: "/users", group: "Go to" },
+  { id: "p-jobs", label: "Jobs", hint: "Pipeline, failures, retries", icon: <Film size={15} />, href: "/jobs", group: "Go to" },
+  { id: "p-ai", label: "AI Usage & Cost", hint: "Spend per provider, tokens", icon: <BarChart3 size={15} />, href: "/ai-usage", group: "Go to" },
+  { id: "p-billing", label: "Billing", hint: "Subscriptions and invoices from Stripe", icon: <CreditCard size={15} />, href: "/billing", group: "Go to" },
+  { id: "p-waitlist", label: "Waitlist", hint: "Pre-launch signups", icon: <ListChecks size={15} />, href: "/waitlist", group: "Go to" },
 ];
 
 const SHORTCUTS: Item[] = [
-  { id: "s-failed", label: "Failed jobs", hint: "Triage the pipeline", icon: <Film size={15} />, href: "/admin/jobs?filter=failed", group: "Actions" },
-  { id: "s-unrefunded", label: "Unrefunded failures", hint: "Customers owed a token", icon: <Film size={15} />, href: "/admin/jobs?filter=unrefunded", group: "Actions" },
-  { id: "s-suspended", label: "Suspended accounts", hint: "Blocked users", icon: <Users size={15} />, href: "/admin/users?status=suspended", group: "Actions" },
+  { id: "s-failed", label: "Failed jobs", hint: "What went wrong, and retry", icon: <Film size={15} />, href: "/jobs?filter=failed", group: "Actions" },
+  { id: "s-unrefunded", label: "Failed jobs that kept a token", hint: "Customers owed a token", icon: <Film size={15} />, href: "/jobs?filter=unrefunded", group: "Actions" },
+  { id: "s-suspended", label: "Suspended accounts", hint: "Cannot sign in", icon: <Users size={15} />, href: "/users?status=suspended", group: "Actions" },
 ];
 
 export function CommandPalette() {
@@ -71,7 +71,7 @@ export function CommandPalette() {
 }
 
 function PaletteBody({ onClose }: { onClose: () => void }) {
-  const { users, jobs } = useAdmin();
+  const { users, jobs, href } = useAdmin();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -93,7 +93,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         label: u.name,
         hint: u.email,
         icon: <User size={15} />,
-        href: `/admin/users?user=${u.id}`,
+        href: `/users?user=${u.id}`,
         group: "Users",
       }));
 
@@ -105,7 +105,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         label: j.id,
         hint: j.fileName,
         icon: <Film size={15} />,
-        href: `/admin/jobs?job=${j.id}`,
+        href: `/jobs?job=${j.id}`,
         group: "Jobs",
       }));
 
@@ -114,7 +114,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 
   const go = (item: Item) => {
     onClose();
-    router.push(item.href);
+    router.push(href(item.href));
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -166,7 +166,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
               setCursor(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder="Search users, jobs, or jump to a screen…"
+            placeholder="Search people, jobs, or go to a page"
             className="w-full bg-transparent py-3.5 text-base outline-none placeholder:text-[var(--color-ink-muted)] sm:text-sm"
           />
         </div>

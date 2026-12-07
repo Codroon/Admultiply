@@ -69,7 +69,10 @@ export function AuthForm({
 }) {
   const router = useRouter();
   const params = useSearchParams();
-  const next = params.get("next") ?? "/dashboard";
+  // Checked like the callback checks it: only a path on this site. An address
+  // elsewhere would make the login page a way to send someone off site.
+  const raw = params.get("next") ?? "/dashboard";
+  const next = raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\") ? raw : "/dashboard";
 
   const [method, setMethod] = useState<Method>("code");
   const [name, setName] = useState("");

@@ -34,16 +34,16 @@ export function DailyBars({
           <div>
             <p className="text-[11px] font-bold">{active.label}</p>
             <p className="text-[11px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-              {active.total} processed
+              {active.total} upload{active.total === 1 ? "" : "s"}
               {active.failed > 0 && (
-                <span className="text-red-500"> · {active.failed} failed</span>
+                <span className="text-red-500">, {active.failed} failed</span>
               )}
-              <span> · ${(active.costCents / 100).toFixed(2)} spend</span>
+              <span>, ${(active.costCents / 100).toFixed(2)} AI spend</span>
             </p>
           </div>
         ) : (
           <p className="text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-            Hover a bar for the day&apos;s detail
+            Point at a bar for that day
           </p>
         )}
       </div>
@@ -116,7 +116,7 @@ export function DailyBars({
       </div>
 
       <div className="mt-3 flex items-center gap-4 text-[10px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-        <Legend className="bg-brand-500/40" label="Processed" />
+        <Legend className="bg-brand-500/40" label="Uploads" />
         <Legend className="bg-red-500/80" label="Failed" />
       </div>
     </div>

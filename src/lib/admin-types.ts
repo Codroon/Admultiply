@@ -1,26 +1,26 @@
 /* ---------------------------------------------------------------------------
-   Admin data contract.
+   What the admin pages are given.
 
-   These types are the specification for the backend, not just props for the
-   demo screens. Every field below maps to a column the pipeline must write, 
-   if a row isn't written at processing time, the corresponding admin screen
-   can never reconstruct it afterwards.
+   Every field comes from a real source, read on the server for each page
+   load (src/lib/admin-data.ts):
 
-   Postgres tables implied by this file:
-     users          identity lives in Supabase Auth; this holds platform state
-     jobs           one row per upload, the pipeline state machine
-     job_stages     one row per stage transition (timeline + durations)
-     variations     three rows per job; downloaded_at powers the flywheel
-     token_ledger   APPEND-ONLY. Balance is SUM(delta), never a stored column
-     api_usage      one row per provider call, per job. Powers cost-per-video
+     accounts       auth.users and public.profiles in Supabase
+     jobs           public.jobs, as the pipeline writes them, including the
+                    cost of each AI call and the seconds each stage took
+     token history  public.token_events, written by a trigger on every change
+                    to a balance (supabase/migrations/0004_admin.sql)
+     staff record   public.admin_actions
+     billing        Stripe itself: subscriptions, invoices, the mode
+     health         a live check of each service at the moment of loading
 
-   See docs/backend-architecture.md for the write-side responsibilities.
+   Times are milliseconds since 1970, so they cross from server to browser as
+   plain numbers.
 --------------------------------------------------------------------------- */
 
 import type { PlanId } from "./plans";
 
 /* -------------------------------------------------------------------------- */
-/* Users                                                                      */
+/* Accounts                                                                   */
 /* -------------------------------------------------------------------------- */
 
 export type UserStatus = "active" | "suspended";
@@ -31,220 +31,271 @@ export type AdminUser = {
   email: string;
   name: string;
   plan: PlanId;
-  status: UserStatus;
   role: UserRole;
+  /** Suspended means banned from signing in, in Supabase Auth. */
+  status: UserStatus;
+  /** "email" or "google". */
+  provider: string;
   createdAt: number;
-  lastActiveAt: number;
-  /** Showcase consent, opt-in, default false. Gates the public gallery. */
-  sharePublicly: boolean;
-  /** Deep-link target for Stripe; null while on Free. */
+  /** Last sign in. Null for an account that has never signed in. */
+  lastActiveAt: number | null;
+  tokens: number;
+  monthlyTokens: number;
+  /** Next free monthly refill, for accounts without a subscription. */
+  tokensRenewAt: number | null;
   stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  subscriptionStatus: string | null;
+  currentPeriodEnd: number | null;
+  cancelAtPeriodEnd: boolean;
 };
 
 /* -------------------------------------------------------------------------- */
-/* Jobs, the pipeline state machine                                          */
+/* Jobs                                                                       */
 /* -------------------------------------------------------------------------- */
 
+/** The stages the pipeline reports, in the order it goes through them. */
 export type JobStage =
+  | "uploading"
   | "queued"
+  | "probing"
   | "analyzing"
+  | "transcribing"
+  | "understanding"
   | "planning"
   | "rendering"
   | "ready"
   | "failed";
 
-/** Ordered pipeline stages, excluding terminal states. */
 export const PIPELINE_STAGES: JobStage[] = [
-  "queued",
+  "probing",
   "analyzing",
+  "transcribing",
+  "understanding",
   "planning",
   "rendering",
 ];
 
 export const STAGE_LABEL: Record<JobStage, string> = {
+  uploading: "Uploading",
   queued: "Queued",
-  analyzing: "Analyzing",
+  probing: "Reading",
+  analyzing: "Watching",
+  transcribing: "Transcribing",
+  understanding: "Understanding",
   planning: "Planning",
   rendering: "Rendering",
   ready: "Ready",
   failed: "Failed",
 };
 
-/**
- * Error codes are a closed set on purpose: the admin can filter by them, and
- * each one maps to a known remediation. Anything unclassified goes to Sentry
- * with a stack trace, this table is for *expected* failures only.
- */
-export type JobErrorCode =
-  | "SOURCE_TOO_LONG"
-  | "UNSUPPORTED_CODEC"
-  | "TWELVELABS_TIMEOUT"
-  | "TWELVELABS_RATE_LIMIT"
-  | "NO_SPEECH_DETECTED"
-  | "EDL_INVALID"
-  | "RENDER_OOM"
-  | "STORAGE_UPLOAD_FAILED";
-
-export const ERROR_LABEL: Record<JobErrorCode, string> = {
-  SOURCE_TOO_LONG: "Source too long",
-  UNSUPPORTED_CODEC: "Unsupported codec",
-  TWELVELABS_TIMEOUT: "TwelveLabs timeout",
-  TWELVELABS_RATE_LIMIT: "TwelveLabs rate limit",
-  NO_SPEECH_DETECTED: "No speech detected",
-  EDL_INVALID: "Invalid edit plan",
-  RENDER_OOM: "Render out of memory",
-  STORAGE_UPLOAD_FAILED: "Storage upload failed",
-};
-
-/** Whether a retry is worth attempting, or the input itself is the problem. */
-export const ERROR_RETRYABLE: Record<JobErrorCode, boolean> = {
-  SOURCE_TOO_LONG: false,
-  UNSUPPORTED_CODEC: false,
-  TWELVELABS_TIMEOUT: true,
-  TWELVELABS_RATE_LIMIT: true,
-  NO_SPEECH_DETECTED: false,
-  EDL_INVALID: true,
-  RENDER_OOM: true,
-  STORAGE_UPLOAD_FAILED: true,
-};
+export const isFinished = (stage: JobStage) => stage === "ready" || stage === "failed";
 
 export type StageEvent = {
   stage: JobStage;
-  startedAt: number;
   durationMs: number;
-  status: "done" | "failed" | "running" | "pending";
 };
-
-export type VariationStrategy =
-  | "Hook-first"
-  | "Problem → Solution"
-  | "Social proof";
-
-export const STRATEGIES: VariationStrategy[] = [
-  "Hook-first",
-  "Problem → Solution",
-  "Social proof",
-];
 
 export type AdminVariation = {
-  /** 1, 2 or 3, slot position matters for the flywheel (is slot 1 favoured?). */
-  slot: 1 | 2 | 3;
-  strategy: VariationStrategy;
-  status: "pending" | "rendering" | "ready";
-  /** null = never downloaded. This single field is the flywheel's raw signal. */
-  downloadedAt: number | null;
-  downloadCount: number;
+  slot: number;
+  strategy: string;
+  title: string | null;
+  status: string;
+  /** How many versions exist: 1, plus one for each re-cut. */
+  versions: number;
+  durationS: number | null;
 };
 
-export type ApiProvider =
-  | "twelvelabs"
-  | "openai_whisper"
-  | "openai_gpt"
-  | "storage"
-  | "egress";
+export type ApiProvider = "twelvelabs" | "openai_whisper" | "openai_brief" | "openai_plan";
 
 export const PROVIDER_LABEL: Record<ApiProvider, string> = {
-  twelvelabs: "TwelveLabs",
-  openai_whisper: "OpenAI Whisper",
-  openai_gpt: "OpenAI GPT-4o Mini",
-  storage: "R2 storage",
-  egress: "R2 egress",
+  twelvelabs: "TwelveLabs, watching",
+  openai_whisper: "OpenAI, transcription",
+  openai_brief: "OpenAI, understanding",
+  openai_plan: "OpenAI, planning",
 };
 
 export type ApiUsage = {
   provider: ApiProvider;
-  /** Provider-native unit, minutes indexed, audio minutes, tokens, GB. */
-  units: number;
-  unitLabel: string;
   costCents: number;
+  /** Answered from the pipeline's cache, so it cost nothing this time. */
+  cached: boolean;
 };
 
 export type AdminJob = {
   id: string;
   userId: string;
   fileName: string;
-  durationS: number;
-  sizeMb: number;
-  category: string;
+  /** Length of the uploaded video. */
+  durationS: number | null;
+  category: string | null;
+  product: string | null;
   stage: JobStage;
   createdAt: number;
-  startedAt: number | null;
+  updatedAt: number;
   finishedAt: number | null;
-  errorCode: JobErrorCode | null;
-  errorMessage: string | null;
-  retryCount: number;
-  /** Sum of apiUsage, denormalised so the jobs list doesn't need a join. */
-  costCents: number;
-  /** Failed jobs must return the token. Unrefunded failures are a bug. */
+  /** The sentence the customer was shown, when it failed. */
+  error: string | null;
+  /** What the stage is doing right now, "2 of 3" while rendering. */
+  detail: string | null;
+  /** Times a worker has picked it up. More than one means a retry. */
+  attempts: number;
   tokenRefunded: boolean;
-  stages: StageEvent[];
-  variations: AdminVariation[];
+  captions: boolean;
+  /** Can be run again: it failed and its upload is in storage. */
+  retryable: boolean;
+  /** What the AI calls cost, in cents. Zero until the job finishes. */
+  costCents: number;
   apiUsage: ApiUsage[];
+  stages: StageEvent[];
+  /** Start to finish, seconds, as the pipeline measured it. */
+  wallClockS: number | null;
+  variations: AdminVariation[];
+  warnings: string[];
 };
 
 /* -------------------------------------------------------------------------- */
-/* Token ledger, append-only                                                 */
+/* Token history                                                              */
 /* -------------------------------------------------------------------------- */
 
-/**
- * A balance is never stored. It is SUM(delta) for the current cycle.
- * This makes every adjustment auditable by construction: the audit log isn't
- * a feature we build, it's a consequence of modelling tokens correctly.
- */
 export type LedgerReason =
+  | "opening_balance"
+  | "signup"
   | "monthly_grant"
   | "job_reserve"
   | "job_refund"
-  | "admin_adjust"
-  | "plan_change";
+  | "plan_change"
+  | "admin_adjust";
 
 export const LEDGER_LABEL: Record<LedgerReason, string> = {
-  monthly_grant: "Monthly grant",
-  job_reserve: "Held for upload",
-  job_refund: "Refunded, job failed",
-  admin_adjust: "Admin adjustment",
-  plan_change: "Plan change",
+  opening_balance: "Balance when history began",
+  signup: "Signed up",
+  monthly_grant: "Monthly refill",
+  job_reserve: "Upload",
+  job_refund: "Returned",
+  plan_change: "Plan changed",
+  admin_adjust: "Staff adjustment",
 };
 
 export type LedgerEntry = {
-  id: string;
+  id: number;
   userId: string;
-  /** Positive = granted, negative = consumed. */
+  /** Positive is given, negative is spent or taken. */
   delta: number;
+  /** The balance straight after this change. */
+  balance: number;
   reason: LedgerReason;
   jobId: string | null;
-  /** Set only for admin_adjust, who did it. Never null for that reason. */
-  adminId: string | null;
+  /** The staff member, for changes made from the admin. */
+  actorId: string | null;
   note: string | null;
   createdAt: number;
 };
 
 /* -------------------------------------------------------------------------- */
-/* Infrastructure                                                             */
+/* Staff record                                                               */
 /* -------------------------------------------------------------------------- */
 
-export type ServiceStatus = "operational" | "degraded" | "down";
+export type AdminAction = {
+  id: number;
+  actorId: string;
+  action: string;
+  targetUser: string | null;
+  targetJob: string | null;
+  detail: Record<string, unknown>;
+  createdAt: number;
+};
+
+export const ACTION_LABEL: Record<string, string> = {
+  adjust_tokens: "Adjusted tokens",
+  refund_job: "Returned a token",
+  retry_job: "Retried a job",
+  suspend: "Suspended an account",
+  reactivate: "Reactivated an account",
+};
+
+/* -------------------------------------------------------------------------- */
+/* Billing, from Stripe                                                       */
+/* -------------------------------------------------------------------------- */
+
+export type BillingSubscription = {
+  id: string;
+  customerId: string;
+  email: string;
+  userId: string | null;
+  plan: PlanId | null;
+  status: string;
+  /** What the plan's price is, before any tax, in cents. */
+  amountCents: number;
+  currency: string;
+  currentPeriodEnd: number | null;
+  cancelAtPeriodEnd: boolean;
+  createdAt: number;
+};
+
+export type BillingInvoice = {
+  id: string;
+  email: string;
+  status: string;
+  /** What was charged, tax included, in cents. */
+  totalCents: number;
+  taxCents: number;
+  currency: string;
+  createdAt: number;
+  url: string | null;
+  reason: string | null;
+};
+
+/** An account whose plan in the database does not match what Stripe says. */
+export type BillingMismatch = {
+  userId: string;
+  email: string;
+  databasePlan: string;
+  stripePlan: string | null;
+  detail: string;
+};
+
+export type BillingSnapshot = {
+  /** off: no Stripe key on the website. */
+  mode: "live" | "test" | "off";
+  error: string | null;
+  subscriptions: BillingSubscription[];
+  invoices: BillingInvoice[];
+  mismatches: BillingMismatch[];
+  /** Monthly recurring revenue from active subscriptions, before tax. */
+  mrrCents: number;
+  currency: string;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Health                                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** unknown: could not be checked, because what checks it did not answer. */
+export type ServiceStatus = "operational" | "degraded" | "down" | "unknown";
 
 export type ServiceHealth = {
   key: string;
   name: string;
   description: string;
   status: ServiceStatus;
-  /** Round-trip in ms, or null for services we measure differently. */
   latencyMs: number | null;
   detail: string;
 };
 
 export type QueueHealth = {
+  /** Waiting for a worker. */
   depth: number;
-  activeWorkers: number;
-  totalWorkers: number;
-  /** Seconds the oldest queued job has been waiting, the real SLA signal. */
+  /** Being worked on right now. */
+  processing: number;
+  /** How many the pipeline works on at once, or null if it did not answer. */
+  slots: number | null;
+  /** Seconds the oldest waiting job has waited. */
   oldestWaitS: number;
 };
 
 /* -------------------------------------------------------------------------- */
-/* Waitlist (already live in Supabase)                                        */
+/* Waitlist                                                                   */
 /* -------------------------------------------------------------------------- */
 
 export type WaitlistEntry = {
@@ -254,7 +305,33 @@ export type WaitlistEntry = {
   role: string | null;
   spend: string | null;
   channel: string | null;
+  /** Every platform they ticked. */
+  platforms: string[];
+  /** Their biggest challenge, as they picked it. */
+  challenge: string | null;
+  /** Asked for early access. Null if they did not answer. */
+  beta: boolean | null;
   createdAt: number;
-  /** Survey completed vs. email-only capture on step 1. */
+  /** Finished the survey, rather than leaving only an email. */
   surveyed: boolean;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Everything one page load gets                                              */
+/* -------------------------------------------------------------------------- */
+
+export type AdminSnapshot = {
+  /** When this was read. Every "ago" on the page is measured from it. */
+  now: number;
+  admin: { id: string; name: string; email: string };
+  users: AdminUser[];
+  jobs: AdminJob[];
+  ledger: LedgerEntry[];
+  actions: AdminAction[];
+  waitlist: WaitlistEntry[];
+  services: ServiceHealth[];
+  queue: QueueHealth;
+  billing: BillingSnapshot;
+  /** Parts that could not be read, said plainly at the top of the page. */
+  problems: string[];
 };

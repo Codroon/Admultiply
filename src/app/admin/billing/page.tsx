@@ -2,223 +2,391 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { ArrowRight, ExternalLink, Info } from "lucide-react";
+import { CircleAlert, CreditCard, ExternalLink, FileText, Info } from "lucide-react";
 import { useAdmin } from "@/components/admin/admin-provider";
 import { ShareBar } from "@/components/admin/chart";
-import {
-  Panel,
-  PanelHeader,
-  StatTile,
-} from "@/components/admin/primitives";
-import { Badge } from "@/components/ui/badge";
+import { DataTable, type Column } from "@/components/admin/data-table";
+import { EmptyState, Panel, PanelHeader, StatTile } from "@/components/admin/primitives";
+import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { PLANS, getPlan } from "@/lib/plans";
-import { fmtAgo, fmtMoney, fmtNum, revenueStats } from "@/lib/admin-stats";
+import type { BillingInvoice, BillingSubscription } from "@/lib/admin-types";
+import { fmtAmount, fmtDate, fmtNum } from "@/lib/admin-stats";
+
+/* Money, as Stripe has it, read live for each page load. The database's idea
+   of each account's plan sits next to it, and where the two disagree it says
+   so at the top: that is the bug worth catching early. */
 
 const PLAN_COLORS: Record<string, string> = {
   free: "bg-zinc-300 dark:bg-zinc-600",
-  plus: "bg-brand-200",
-  starter: "bg-brand-300",
+  plus: "bg-brand-300",
+  starter: "bg-brand-400",
   creator: "bg-brand-500",
   pro: "bg-brand-600",
   business: "bg-brand-700",
 };
 
-/* Everything transactional lives in Stripe. This screen answers "how is the
-   business doing" and hands off for anything you'd actually click. */
-const STRIPE_LINKS = [
-  { label: "Payments & invoices", href: "https://dashboard.stripe.com/payments" },
-  { label: "Refunds & disputes", href: "https://dashboard.stripe.com/disputes" },
-  { label: "Subscriptions", href: "https://dashboard.stripe.com/subscriptions" },
-  { label: "Churn & retention", href: "https://dashboard.stripe.com/billing" },
-  { label: "Tax & reporting", href: "https://dashboard.stripe.com/tax" },
-  { label: "Payouts", href: "https://dashboard.stripe.com/payouts" },
-];
+/* The statuses in which a subscription keeps its plan (src/lib/billing.ts). */
+const KEEPS_PLAN = new Set(["active", "trialing", "past_due"]);
+
+const STATUS_TONE: Record<string, BadgeTone> = {
+  active: "success",
+  trialing: "info",
+  past_due: "warning",
+  unpaid: "danger",
+  canceled: "neutral",
+  incomplete: "warning",
+  incomplete_expired: "neutral",
+  paused: "neutral",
+  paid: "success",
+  open: "warning",
+  void: "neutral",
+  uncollectible: "danger",
+  draft: "neutral",
+};
+
+const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
+const words = (s: string) => s.replace(/_/g, " ");
 
 export default function BillingPage() {
-  const { users } = useAdmin();
-  const rev = useMemo(() => revenueStats(users), [users]);
+  const { users, billing, now, href } = useAdmin();
+  const stripe = billing.mode === "test" ? "https://dashboard.stripe.com/test" : "https://dashboard.stripe.com";
+
+  const live = useMemo(() => billing.subscriptions.filter((s) => KEEPS_PLAN.has(s.status)), [billing.subscriptions]);
+  const paying = users.filter((u) => u.plan !== "free").length;
+  const pastDue = live.filter((s) => s.status === "past_due").length;
+  const ending = live.filter((s) => s.cancelAtPeriodEnd).length;
+  const collected30 = billing.invoices
+    .filter((i) => i.status === "paid" && i.createdAt >= now - 30 * 86_400_000)
+    .reduce((s, i) => s + i.totalCents, 0);
+  const tax30 = billing.invoices
+    .filter((i) => i.status === "paid" && i.createdAt >= now - 30 * 86_400_000)
+    .reduce((s, i) => s + i.taxCents, 0);
 
   const planRows = useMemo(
     () =>
       PLANS.map((p) => {
-        const count = users.filter((u) => u.plan === p.id && u.status === "active").length;
-        return { plan: p, count, mrr: count * p.price };
+        const accounts = users.filter((u) => u.plan === p.id).length;
+        const subs = live.filter((s) => s.plan === p.id);
+        return { plan: p, accounts, subs: subs.length, mrr: subs.reduce((s, x) => s + x.amountCents, 0) };
       }),
-    [users]
+    [users, live]
   );
 
-  const recentPaid = useMemo(
-    () =>
-      users
-        .filter((u) => u.plan !== "free")
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 8),
-    [users]
-  );
+  const userByEmail = useMemo(() => new Map(users.map((u) => [u.email.toLowerCase(), u])), [users]);
+  const ownerOf = (s: { userId?: string | null; email: string }) =>
+    (s.userId ? users.find((u) => u.id === s.userId) : undefined) ?? userByEmail.get(s.email.toLowerCase());
+
+  const subColumns: Column<BillingSubscription>[] = [
+    {
+      key: "who",
+      header: "Customer",
+      sortValue: (s) => s.email,
+      render: (s) => {
+        const owner = ownerOf(s);
+        return owner ? (
+          <Link href={href(`/users?user=${owner.id}`)} className="block max-w-[16rem] truncate text-[12px] font-semibold hover:underline">
+            {s.email || owner.email}
+          </Link>
+        ) : (
+          <span className="block max-w-[16rem] truncate text-[12px]">{s.email || s.customerId}</span>
+        );
+      },
+    },
+    {
+      key: "plan",
+      header: "Plan",
+      sortValue: (s) => (s.plan ? getPlan(s.plan).price : 0),
+      render: (s) => <Badge tone="brand">{s.plan ? getPlan(s.plan).name : "Unknown price"}</Badge>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      sortValue: (s) => s.status,
+      render: (s) => (
+        <span className="inline-flex items-center gap-1.5">
+          <Badge tone={STATUS_TONE[s.status] ?? "neutral"}>{words(s.status)}</Badge>
+          {s.cancelAtPeriodEnd && KEEPS_PLAN.has(s.status) && <span className={`text-[10px] ${muted}`}>ending</span>}
+        </span>
+      ),
+    },
+    {
+      key: "amount",
+      header: "Price",
+      align: "right",
+      sortValue: (s) => s.amountCents,
+      render: (s) => <span className="text-[12px] tabular-nums">{fmtAmount(s.amountCents, s.currency)}</span>,
+    },
+    {
+      key: "period",
+      header: "Renews or ends",
+      align: "right",
+      hideOnMobile: true,
+      sortValue: (s) => s.currentPeriodEnd ?? 0,
+      render: (s) => (
+        <span className={`text-[11px] ${muted}`}>
+          {KEEPS_PLAN.has(s.status) && s.currentPeriodEnd ? fmtDate(s.currentPeriodEnd) : ""}
+        </span>
+      ),
+    },
+    {
+      key: "started",
+      header: "Started",
+      align: "right",
+      hideOnMobile: true,
+      sortValue: (s) => s.createdAt,
+      render: (s) => <span className={`text-[11px] ${muted}`}>{fmtDate(s.createdAt)}</span>,
+    },
+    {
+      key: "open",
+      header: "",
+      align: "right",
+      render: (s) => <StripeIcon url={`${stripe}/subscriptions/${s.id}`} />,
+    },
+  ];
+
+  const invoiceColumns: Column<BillingInvoice>[] = [
+    {
+      key: "who",
+      header: "Customer",
+      sortValue: (i) => i.email,
+      render: (i) => <span className="block max-w-[16rem] truncate text-[12px]">{i.email}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      sortValue: (i) => i.status,
+      render: (i) => <Badge tone={STATUS_TONE[i.status] ?? "neutral"}>{words(i.status)}</Badge>,
+    },
+    {
+      key: "total",
+      header: "Charged",
+      align: "right",
+      sortValue: (i) => i.totalCents,
+      render: (i) => <span className="text-[12px] font-semibold tabular-nums">{fmtAmount(i.totalCents, i.currency)}</span>,
+    },
+    {
+      key: "tax",
+      header: "Of which tax",
+      align: "right",
+      hideOnMobile: true,
+      sortValue: (i) => i.taxCents,
+      render: (i) => <span className={`text-[11px] tabular-nums ${muted}`}>{i.taxCents ? fmtAmount(i.taxCents, i.currency) : ""}</span>,
+    },
+    {
+      key: "reason",
+      header: "For",
+      hideOnMobile: true,
+      render: (i) => (
+        <span className={`text-[11px] ${muted}`}>
+          {i.reason === "subscription_create" ? "First payment" : i.reason === "subscription_cycle" ? "Renewal" : i.reason === "subscription_update" ? "Plan change" : i.reason ? words(i.reason) : ""}
+        </span>
+      ),
+    },
+    {
+      key: "date",
+      header: "Date",
+      align: "right",
+      sortValue: (i) => i.createdAt,
+      render: (i) => <span className={`text-[11px] ${muted}`}>{fmtDate(i.createdAt)}</span>,
+    },
+    {
+      key: "open",
+      header: "",
+      align: "right",
+      render: (i) => (i.url ? <StripeIcon url={i.url} label="Open the invoice" /> : null),
+    },
+  ];
+
+  if (billing.mode === "off") {
+    return (
+      <Panel>
+        <EmptyState
+          icon={<CreditCard size={20} />}
+          title="Stripe is not connected"
+          detail="The website has no Stripe key, so there is nothing to show. Add STRIPE_SECRET_KEY on Vercel."
+        />
+      </Panel>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">
+      {billing.mode === "test" && (
+        <div className="flex items-start gap-2.5 rounded-xl bg-amber-500/[0.07] px-4 py-3 ring-1 ring-amber-500/20">
+          <Info size={15} className="mt-px shrink-0 text-amber-600 dark:text-amber-400" />
+          <p className="text-[12px] leading-relaxed">
+            <span className="font-bold">Stripe is in test mode.</span>{" "}
+            <span className={muted}>
+              Everything below is test data. Upgrades go through with Stripe&apos;s test card and nobody is charged. Switch
+              the website to the live key before launch.
+            </span>
+          </p>
+        </div>
+      )}
+
+      {billing.mismatches.length > 0 && (
+        <Panel className="ring-red-500/30 dark:ring-red-500/30">
+          <PanelHeader
+            title={`${billing.mismatches.length} account${billing.mismatches.length === 1 ? " does" : "s do"} not match Stripe`}
+            subtitle="The plan here and the subscription in Stripe disagree. Usually a missed webhook. Check the account in Stripe, then fix the plan."
+          />
+          <ul className="divide-y divide-[var(--color-border-subtle)] dark:divide-[var(--color-border-dark-subtle)]">
+            {billing.mismatches.map((m) => (
+              <li key={`${m.userId}-${m.detail}`} className="flex items-start gap-2.5 px-4 py-2.5">
+                <CircleAlert size={14} className="mt-0.5 shrink-0 text-red-500" />
+                <div className="min-w-0 flex-1">
+                  <Link href={href(`/users?user=${m.userId}`)} className="block truncate text-[12px] font-semibold hover:underline">
+                    {m.email}
+                  </Link>
+                  <p className={`text-[11px] ${muted}`}>{m.detail}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatTile label="MRR" value={fmtMoney(rev.mrr)} hint="Active subscriptions" />
-        <StatTile label="ARR run rate" value={fmtMoney(rev.arr)} hint="MRR × 12" />
         <StatTile
-          label="Paying customers"
-          value={fmtNum(rev.paidCount)}
-          hint={`${fmtNum(rev.freeCount)} on free`}
+          label="Monthly revenue"
+          value={fmtAmount(billing.mrrCents, billing.currency)}
+          hint={`${fmtNum(live.length)} subscription${live.length === 1 ? "" : "s"}, before tax`}
+          tone={billing.mrrCents ? "brand" : "neutral"}
         />
-        <StatTile label="ARPU" value={`$${rev.arpu.toFixed(2)}`} hint="Per paying customer" />
+        <StatTile label="Paying accounts" value={fmtNum(paying)} hint={`${fmtNum(users.length - paying)} on Free`} />
         <StatTile
-          label="Free → paid"
-          value={`${rev.conversion.toFixed(1)}%`}
-          hint={`${rev.newPaid} new this cycle`}
-          tone={rev.conversion >= 5 ? "success" : "neutral"}
+          label="Collected, 30 days"
+          value={fmtAmount(collected30, billing.currency)}
+          hint={tax30 ? `${fmtAmount(tax30, billing.currency)} of it tax` : "Paid invoices"}
+        />
+        <StatTile
+          label="Ending"
+          value={fmtNum(ending)}
+          hint="Cancelled, still in their paid month"
+          tone={ending ? "danger" : "neutral"}
+        />
+        <StatTile
+          label="Payment failing"
+          value={fmtNum(pastDue)}
+          hint="Past due, Stripe is retrying"
+          tone={pastDue ? "danger" : "neutral"}
         />
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Panel className="xl:col-span-2">
-          <PanelHeader
-            title="Plan distribution"
-            subtitle="Where the revenue actually comes from"
-          />
+          <PanelHeader title="Plans" subtitle="Accounts on each plan here, and live subscriptions in Stripe" />
           <div className="p-4">
             <ShareBar
               segments={planRows
-                .filter((r) => r.count > 0)
-                .map((r) => ({
-                  label: r.plan.name,
-                  value: r.count,
-                  color: PLAN_COLORS[r.plan.id],
-                }))}
+                .filter((r) => r.accounts > 0)
+                .map((r) => ({ label: r.plan.name, value: r.accounts, color: PLAN_COLORS[r.plan.id] }))}
             />
-            <table className="mt-4 w-full text-left">
-              <thead>
-                <tr className="text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                  <th className="pb-2 font-bold">Plan</th>
-                  <th className="pb-2 text-right font-bold">Customers</th>
-                  <th className="pb-2 text-right font-bold">Price</th>
-                  <th className="pb-2 text-right font-bold">MRR</th>
-                  <th className="pb-2 text-right font-bold">Share</th>
-                </tr>
-              </thead>
-              <tbody>
-                {planRows.map((r) => (
-                  <tr
-                    key={r.plan.id}
-                    className="border-t border-[var(--color-border-subtle)] dark:border-[var(--color-border-dark-subtle)]"
-                  >
-                    <td className="py-2">
-                      <span className="flex items-center gap-2 text-[13px] font-medium">
-                        <span
-                          className={`h-2.5 w-2.5 rounded-[3px] ${PLAN_COLORS[r.plan.id]}`}
-                        />
-                        {r.plan.name}
-                      </span>
-                    </td>
-                    <td className="py-2 text-right text-[13px] tabular-nums">
-                      {fmtNum(r.count)}
-                    </td>
-                    <td className="py-2 text-right text-[13px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                      ${r.plan.price}
-                    </td>
-                    <td className="py-2 text-right text-[13px] font-semibold tabular-nums">
-                      {fmtMoney(r.mrr)}
-                    </td>
-                    <td className="py-2 text-right text-[12px] tabular-nums text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                      {rev.mrr ? ((r.mrr / rev.mrr) * 100).toFixed(0) : 0}%
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="mt-4 w-full min-w-[420px] text-left">
+                <thead>
+                  <tr className={`text-[10px] font-bold uppercase tracking-[0.06em] ${muted}`}>
+                    <th className="pb-2 font-bold">Plan</th>
+                    <th className="pb-2 text-right font-bold">Accounts</th>
+                    <th className="pb-2 text-right font-bold">In Stripe</th>
+                    <th className="pb-2 text-right font-bold">Price</th>
+                    <th className="pb-2 text-right font-bold">A month</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {planRows.map((r) => (
+                    <tr key={r.plan.id} className="border-t border-[var(--color-border-subtle)] dark:border-[var(--color-border-dark-subtle)]">
+                      <td className="py-2">
+                        <span className="flex items-center gap-2 text-[13px] font-medium">
+                          <span className={`h-2.5 w-2.5 rounded-[3px] ${PLAN_COLORS[r.plan.id]}`} />
+                          {r.plan.name}
+                        </span>
+                      </td>
+                      <td className="py-2 text-right text-[13px] tabular-nums">{fmtNum(r.accounts)}</td>
+                      <td className={`py-2 text-right text-[13px] tabular-nums ${r.plan.id !== "free" && r.subs !== r.accounts ? "font-bold text-red-600 dark:text-red-400" : ""}`}>
+                        {r.plan.id === "free" ? "" : fmtNum(r.subs)}
+                      </td>
+                      <td className={`py-2 text-right text-[13px] tabular-nums ${muted}`}>{r.plan.price ? `$${r.plan.price}` : "Free"}</td>
+                      <td className="py-2 text-right text-[13px] font-semibold tabular-nums">
+                        {r.mrr ? fmtAmount(r.mrr, billing.currency) : ""}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </Panel>
 
         <Panel className="flex flex-col">
-          <PanelHeader title="Manage in Stripe" subtitle="Source of truth for money" />
-          <div className="flex flex-1 flex-col p-4">
-            <div className="flex items-start gap-2.5 rounded-lg bg-black/[0.03] px-3 py-2.5 dark:bg-white/[0.04]">
-              <Info size={13} className="mt-px shrink-0 text-[var(--color-ink-muted)]" />
-              <p className="text-[11px] leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                We deliberately don&apos;t rebuild invoices, refunds or disputes.
-                Stripe does it better, and mirroring payment data would mean
-                holding sensitive records we have no reason to keep.
-              </p>
-            </div>
-            <div className="mt-3 flex flex-col gap-0.5">
-              {STRIPE_LINKS.map((l) => (
-                <a
-                  key={l.label}
-                  href={l.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group flex items-center justify-between rounded-lg px-2.5 py-2 text-[12px] font-medium transition-colors hover:bg-black/[0.04] dark:hover:bg-white/5"
-                >
-                  {l.label}
-                  <ExternalLink
-                    size={12}
-                    className="opacity-30 transition-opacity group-hover:opacity-70"
-                  />
-                </a>
-              ))}
-            </div>
+          <PanelHeader title="In Stripe" subtitle="Refunds, disputes, tax and payouts are done there" />
+          <div className="flex flex-col gap-0.5 p-3">
+            {[
+              { label: "Payments", path: "/payments" },
+              { label: "Subscriptions", path: "/subscriptions" },
+              { label: "Customers", path: "/customers" },
+              { label: "Invoices", path: "/invoices" },
+              { label: "Refunds and disputes", path: "/disputes" },
+              { label: "Tax", path: "/tax" },
+              { label: "Payouts", path: "/payouts" },
+              { label: "Webhook deliveries", path: "/webhooks" },
+            ].map((l) => (
+              <a
+                key={l.label}
+                href={`${stripe}${l.path}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex items-center justify-between rounded-lg px-2.5 py-2 text-[12px] font-medium transition-colors hover:bg-black/[0.04] dark:hover:bg-white/5"
+              >
+                {l.label}
+                <ExternalLink size={12} className="opacity-30 transition-opacity group-hover:opacity-70" />
+              </a>
+            ))}
           </div>
         </Panel>
       </div>
 
       <Panel>
-        <PanelHeader
-          title="Newest paying customers"
-          subtitle="Click through to the account, or open them in Stripe"
-          action={
-            <Link
-              href="/admin/users"
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-brand-600 hover:underline dark:text-brand-400"
-            >
-              All users
-              <ArrowRight size={11} />
-            </Link>
-          }
+        <PanelHeader title="Subscriptions" subtitle={`Newest ${billing.subscriptions.length >= 100 ? "100" : "first"}, every status, straight from Stripe`} />
+        <DataTable
+          rows={billing.subscriptions}
+          columns={subColumns}
+          rowKey={(s) => s.id}
+          initialSort={{ key: "started", dir: "desc" }}
+          pageSize={15}
+          dense
+          empty={<EmptyState icon={<CreditCard size={18} />} title="No subscriptions yet" detail="They appear here the moment someone upgrades." />}
         />
-        <ul className="divide-y divide-[var(--color-border-subtle)] dark:divide-[var(--color-border-dark-subtle)]">
-          {recentPaid.map((u) => (
-            <li key={u.id} className="flex items-center gap-3 px-4 py-2.5">
-              <Link
-                href={`/admin/users?user=${u.id}`}
-                className="flex min-w-0 flex-1 items-center gap-2.5"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600 text-[11px] font-bold uppercase text-white">
-                  {u.name.charAt(0)}
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-[13px] font-semibold">{u.name}</span>
-                  <span className="block truncate text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                    {u.email}
-                  </span>
-                </span>
-              </Link>
-              <Badge tone="brand">{getPlan(u.plan).name}</Badge>
-              <span className="hidden w-20 shrink-0 text-right text-[13px] font-semibold tabular-nums sm:block">
-                ${getPlan(u.plan).price}/mo
-              </span>
-              <span className="hidden shrink-0 text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)] md:block">
-                {fmtAgo(u.createdAt)}
-              </span>
-              {u.stripeCustomerId && (
-                <a
-                  href={`https://dashboard.stripe.com/customers/${u.stripeCustomerId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Open in Stripe"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-black/5 hover:text-[var(--color-ink)] dark:hover:bg-white/10 dark:hover:text-white"
-                >
-                  <ExternalLink size={13} />
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
+      </Panel>
+
+      <Panel>
+        <PanelHeader title="Invoices" subtitle="The latest 40, tax included" />
+        <DataTable
+          rows={billing.invoices}
+          columns={invoiceColumns}
+          rowKey={(i) => i.id}
+          initialSort={{ key: "date", dir: "desc" }}
+          pageSize={15}
+          dense
+          empty={<EmptyState icon={<FileText size={18} />} title="No invoices yet" detail="Stripe makes one for every payment." />}
+        />
       </Panel>
     </div>
+  );
+}
+
+function StripeIcon({ url, label = "Open in Stripe" }: { url: string; label?: string }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      title={label}
+      onClick={(e) => e.stopPropagation()}
+      className="ml-auto flex h-7 w-7 items-center justify-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-black/5 hover:text-[var(--color-ink)] dark:hover:bg-white/10 dark:hover:text-white"
+    >
+      <ExternalLink size={13} />
+    </a>
   );
 }
