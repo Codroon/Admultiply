@@ -1,35 +1,29 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { Moon, Sun } from "lucide-react";
-import { useWorkspaceTheme } from "./workspace-theme";
+import { Monitor, Moon, Sun } from "lucide-react";
+import { useWorkspaceTheme, type WorkspaceMode } from "./workspace-theme";
 
-/* Same control the marketing nav has, pointed at the workspace's own mode
-   instead of the site theme, so switching it here does not silently relight
-   the landing page the next time the user goes back to it.
+const ORDER: WorkspaceMode[] = ["system", "light", "dark"];
+const NAMES: Record<WorkspaceMode, string> = { system: "System", light: "Light", dark: "Dark" };
+const ICONS = { system: Monitor, light: Sun, dark: Moon };
 
-   Unlike the site toggle this needs no `mounted` guard: the workspace mode is
-   read through useSyncExternalStore, which gives the server and the first
-   client render the same answer. */
+/* One button that steps through the three workspace modes. It stands in
+   until the theme choice moves into the profile menu, where all three are
+   visible at once. */
 export function WorkspaceToggle() {
   const { mode, setMode } = useWorkspaceTheme();
-  const isDark = mode === "dark";
+  const next = ORDER[(ORDER.indexOf(mode) + 1) % ORDER.length];
+  const Icon = ICONS[mode];
 
   return (
     <button
       type="button"
-      aria-label="Toggle workspace mode"
-      aria-pressed={isDark}
-      onClick={() => setMode(isDark ? "light" : "dark")}
-      className="relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] px-1 transition-colors dark:border-[var(--color-border-dark-subtle)] dark:bg-white/[0.06]"
+      aria-label={`Theme: ${NAMES[mode]}. Switch to ${NAMES[next]}`}
+      title={`Theme: ${NAMES[mode]}`}
+      onClick={() => setMode(next)}
+      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 text-[var(--color-ink-muted)] transition-colors hover:bg-black/[0.04] hover:text-[var(--color-ink)] dark:border-white/10 dark:text-[var(--color-ink-dark-muted)] dark:hover:bg-white/[0.06] dark:hover:text-white"
     >
-      <motion.span
-        className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-brand-500 shadow-sm dark:bg-brand-500 dark:text-white"
-        animate={{ x: isDark ? 24 : 0 }}
-        transition={{ type: "spring", stiffness: 500, damping: 30 }}
-      >
-        {isDark ? <Moon size={14} /> : <Sun size={14} />}
-      </motion.span>
+      <Icon size={15} />
     </button>
   );
 }

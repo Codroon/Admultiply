@@ -9,29 +9,38 @@ import {
   type ReactNode,
 } from "react";
 
-/* The workspace is dark unless the user says otherwise.
+/* The workspace follows the customer's device until they say otherwise.
 
-   Not a style preference: this screen's job is to show footage, and footage
-   only reads honestly against a neutral dark surround, it is why every
-   editing tool from Premiere to CapCut is dark. A light-grey SaaS dashboard
-   around a video player makes the video look washed out and the product look
-   like a CRM.
-
-   This is deliberately *scoped* rather than wired into the site-wide theme.
-   The marketing pages are legitimately light-first, and flipping the global
-   theme the first time someone opens the dashboard would change a page they
-   never asked us to touch. The dark variant in this project is
-   `&:where(.dark, .dark *)`, so putting the class on the shell's own root is
+   Three modes: `system` (the default, light or dark with the device),
+   `light` and `dark`. The choice is scoped to the dashboard and is not the
+   site-wide theme. The marketing pages are light first, and a customer who
+   picks dark for their workspace has not asked for the landing page to
+   change the next time they see it. The dark variant in globals.css knows
+   the three wrapper classes, so putting one on the shell's own root is
    enough to switch everything inside it.
 
-   State lives in localStorage and is read through useSyncExternalStore rather
-   than an effect: the server and the first client render both have to agree on
-   "dark" or we get a flash, and reading external state in an effect means
-   rendering the wrong thing first and correcting it. */
+   Nothing has to run for the default. `system` is a media query in CSS, so
+   the server sends `ws-system` and the browser paints the right one at once.
+
+   An explicit choice lives in localStorage, which the server cannot read.
+   Two things keep that from flashing the wrong theme on load:
+
+     1. the wrapper carries a one line script that runs as the browser
+        parses it, before anything is painted, and swaps the class
+     2. the mode is read through useSyncExternalStore, so React hydrates
+        with what the server sent and then moves to the stored choice in the
+        same pass, landing on the class the script already set */
 
 const KEY = "admultiply-workspace-mode";
 
-export type WorkspaceMode = "dark" | "light";
+export type WorkspaceMode = "system" | "light" | "dark";
+
+const parse = (v: string | null): WorkspaceMode =>
+  v === "light" || v === "dark" ? v : "system";
+
+/* Kept as a string and as small as it can be: it is sent with every
+   dashboard page. It must agree with `parse` and `KEY` above. */
+const BOOT = `try{var m=localStorage.getItem("${KEY}");if(m==="light"||m==="dark"){var c=document.currentScript.parentElement.classList;c.remove("ws-system");c.add("ws-"+m)}}catch(e){}`;
 
 const listeners = new Set<() => void>();
 
@@ -41,9 +50,9 @@ let cached: WorkspaceMode | null = null;
 
 function readStored(): WorkspaceMode {
   try {
-    return localStorage.getItem(KEY) === "light" ? "light" : "dark";
+    return parse(localStorage.getItem(KEY));
   } catch {
-    return "dark";
+    return "system";
   }
 }
 
@@ -52,9 +61,8 @@ function getSnapshot(): WorkspaceMode {
   return cached;
 }
 
-// Dark is what the server renders, and the default when nothing is stored, so
-// the common path hydrates without a flash.
-const getServerSnapshot = (): WorkspaceMode => "dark";
+// What the server renders, and what nothing stored means.
+const getServerSnapshot = (): WorkspaceMode => "system";
 
 function subscribe(onChange: () => void) {
   listeners.add(onChange);
@@ -71,9 +79,9 @@ function subscribe(onChange: () => void) {
   };
 }
 
-/* Flip the workspace without animating it.
+/* Change the mode without animating it.
 
-   next-themes does this for the site theme and the dashboard toggle is ours,
+   next-themes does this for the site theme and the workspace choice is ours,
    so it needs the same treatment: kill every transition for the one frame the
    class changes, then restore them. Without it the switch animates every
    transitioning element in the workspace at once and feels like lag. */
@@ -91,7 +99,9 @@ function write(next: WorkspaceMode) {
 
   cached = next;
   try {
-    localStorage.setItem(KEY, next);
+    // `system` is the absence of a choice, so it is stored as nothing.
+    if (next === "system") localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, next);
   } catch {}
   listeners.forEach((l) => l());
 
@@ -131,13 +141,22 @@ export function useWorkspaceTheme() {
   return ctx;
 }
 
-/* The element that actually carries the class. Everything in the dashboard, 
+/* True on the server and while React is hydrating what the server sent,
+   false for anything rendered in the browser afterwards. */
+const never = () => () => {};
+const useFromServer = () =>
+  useSyncExternalStore(
+    never,
+    () => false,
+    () => true
+  );
+
+/* The element that actually carries the class. Everything in the dashboard,
    shell, modal, toasts, renders inside it, and nothing here uses a portal, so
    one wrapper covers the whole workspace.
 
-   The class is `ws-dark` or `ws-light`, never plain `dark`. Both cases are
-   stated out loud so the wrapper can override <html> in either direction, and
-   the `ws-` prefix keeps it from colliding with the `light` class next-themes
+   The class is `ws-system`, `ws-light` or `ws-dark`, never plain `dark`. The
+   `ws-` prefix keeps it from colliding with the `light` class next-themes
    puts on <html>; see the dark variant in globals.css.
 
    It also has to restate the base text and background colours. Globally those
@@ -145,13 +164,21 @@ export function useWorkspaceTheme() {
    scoping the class here means that rule no longer matches and every element
    that was relying on inheriting its colour would stay near-black on
    near-black. Setting them here gives the subtree its own root to inherit
-   from. */
+   from.
+
+   The script is only in what the server sends. React does not run a script
+   it creates in the browser, and by then the stored choice is already what
+   this renders with. `suppressHydrationWarning` is for the class the script
+   may have swapped before React arrived. */
 export function WorkspaceSurface({ children }: { children: ReactNode }) {
   const { mode } = useWorkspaceTheme();
+  const fromServer = useFromServer();
   return (
     <div
-      className={`ws-${mode} bg-[var(--color-surface)] text-[var(--color-ink)] dark:bg-[var(--color-surface-dark)] dark:text-[var(--color-ink-dark)]`}
+      suppressHydrationWarning
+      className={`ws-${mode} bg-[var(--color-canvas)] text-[var(--color-ink)] dark:bg-[var(--color-canvas-dark)] dark:text-[var(--color-ink-dark)]`}
     >
+      {fromServer && <script dangerouslySetInnerHTML={{ __html: BOOT }} />}
       {children}
     </div>
   );

@@ -235,7 +235,7 @@ export default function BillingPage() {
         {p.highlighted && (
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-0 rounded-2xl shadow-[0_24px_60px_-24px_rgba(249,115,22,0.5)] ring-2 ring-inset ring-brand-500"
+            className="pointer-events-none absolute inset-0 rounded-xl shadow-[0_24px_60px_-24px_rgba(249,115,22,0.5)] ring-2 ring-inset ring-brand-500"
           />
         )}
         {p.badge && (

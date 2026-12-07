@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, Inter } from "next/font/google";
+import { Bricolage_Grotesque, Geist_Mono, Inter } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
@@ -13,7 +13,11 @@ import "./globals.css";
    Bricolage Grotesque is the display face: variable, drawn for large sizes,
    and with enough character that a headline reads as a deliberate choice
    rather than a system default. It is confined to display type, one constant
-   here, so swapping it is a single line. */
+   here, so swapping it is a single line.
+
+   Geist Mono is for the small capital labels. Without it `font-mono` fell
+   back to whatever the device had, which is a different face on an iPhone,
+   a Windows laptop and an Android phone. */
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
@@ -25,6 +29,12 @@ const display = Bricolage_Grotesque({
   subsets: ["latin"],
   display: "swap",
   axes: ["opsz"],
+});
+
+const mono = Geist_Mono({
+  variable: "--font-mono-face",
+  subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -43,7 +53,7 @@ export default function RootLayout({
       lang="en"
       suppressHydrationWarning
       data-scroll-behavior="smooth"
-      className={`${inter.variable} ${display.variable}`}
+      className={`${inter.variable} ${display.variable} ${mono.variable}`}
     >
       <body className="min-h-screen antialiased">
         <ThemeProvider

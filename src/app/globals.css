@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Dark applies in two cases, and the workspace is why there are two.
+/* Dark applies in three cases, and the workspace is why.
 
    next-themes owns `<html>` and writes `light` or `dark` on it. The dashboard
    carries its own mode on a wrapper div so switching it does not relight the
@@ -10,11 +10,15 @@
 
    That cannot be done by cancelling `.dark` alone, because an ancestor
    `.light` from <html> would then cancel the wrapper too. So the workspace
-   uses its own class names, and they win by being named in the first branch
-   rather than by document order:
+   uses its own class names, and they win by being named in their own branch
+   instead of by document order:
 
      1. anything inside `.ws-dark` is dark, whatever <html> says
-     2. anything inside `.dark` is dark, unless a `.ws-light` says otherwise
+     2. anything inside `.ws-system` is dark when the device is, which is
+        the default: the workspace follows the customer's own setting until
+        they choose otherwise
+     3. anything inside `.dark` is dark, unless a workspace wrapper has its
+        own answer
 
    Every selector is wrapped in `:where()` so the variant stays at zero
    specificity. */
@@ -22,7 +26,12 @@
   &:where(.ws-dark, .ws-dark *) {
     @slot;
   }
-  &:where(.dark, .dark *):not(:where(.ws-light, .ws-light *)) {
+  @media (prefers-color-scheme: dark) {
+    &:where(.ws-system, .ws-system *) {
+      @slot;
+    }
+  }
+  &:where(.dark, .dark *):not(:where(.ws-light, .ws-light *, .ws-system, .ws-system *)) {
     @slot;
   }
 }
@@ -30,6 +39,7 @@
 @theme {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-display), var(--font-inter), ui-sans-serif, sans-serif;
+  --font-mono: var(--font-mono-face), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --color-brand-50: #fff7ed;
   --color-brand-100: #ffedd5;
@@ -53,6 +63,11 @@
   --color-border-dark-subtle: #2a2a2a;
   --color-ink-dark: #fafafa;
   --color-ink-dark-muted: #a3a3a3;
+
+  /* The page behind the cards. A step off white in light and the same as
+     the surface in dark, so a white card reads as a card without a shadow. */
+  --color-canvas: #f6f6f4;
+  --color-canvas-dark: #0a0a0a;
 }
 
 @layer base {
@@ -273,9 +288,100 @@
 /* The dashboard's dark workspace sits quieter than the marketing pages'
    dark mode: cards and panels rise only just above the page and are drawn
    by a hairline edge, not a grey fill, so the footage is the brightest thing
-   on screen. Scoped to the workspace wrapper, so nothing outside it moves. */
-.ws-dark {
+   on screen. Scoped to the workspace wrapper, so nothing outside it moves.
+
+   These are the dark values only, so `.ws-system` can carry them all the
+   time: nothing reads them until the device is dark. */
+.ws-dark,
+.ws-system {
   --color-surface-dark-muted: #111111;
   --color-surface-dark-card: #141414;
   --color-border-dark-subtle: #232323;
+}
+
+/* Scrollbars, form controls and autofill follow the workspace too. */
+.ws-dark {
+  color-scheme: dark;
+}
+.ws-light {
+  color-scheme: light;
+}
+.ws-system {
+  color-scheme: light dark;
+}
+
+/* The page behind the workspace. Without this the body keeps the marketing
+   site's colour, and it shows: as a white band when an iPhone overscrolls a
+   dark dashboard, and as the tint Safari gives its toolbar. */
+body:has(.ws-dark) {
+  background-color: var(--color-canvas-dark);
+}
+body:has(.ws-light) {
+  background-color: var(--color-canvas);
+}
+body:has(.ws-system) {
+  background-color: var(--color-canvas);
+}
+@media (prefers-color-scheme: dark) {
+  body:has(.ws-system) {
+    background-color: var(--color-canvas-dark);
+  }
+}
+
+/* The kit's type.
+
+   The older `.display` classes are heavy on purpose and stay with the pages
+   that were drawn around them. These are the lighter voice: the same face at
+   a regular weight and a larger size, so a screen opens with one calm line
+   instead of a shout. */
+.headline {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  font-size: clamp(2rem, 4.6vw, 3.25rem);
+}
+
+.title {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.022em;
+  line-height: 1.15;
+  font-size: clamp(1.5rem, 2.4vw, 1.75rem);
+}
+
+/* Small capitals for the line above a group: plan names, column heads,
+   the state of an upload. */
+.label-caps {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  /* A mono space is a whole letter wide, and tracking widens it again.
+     Pulled in so three words still read as one label. */
+  word-spacing: -0.2em;
+  text-transform: uppercase;
+}
+
+/* Button lettering, both ways, until one is chosen.
+
+   Buttons are set in the body face by default. Inside an element marked
+   `data-lettering="caps"` they are set in capitals in the mono face. The kit
+   page shows the two side by side; once one is picked the other goes and
+   this block goes with it. Unlayered on purpose, so it wins over the size
+   utilities on the button. */
+[data-lettering="caps"] .btn {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  word-spacing: -0.2em;
+  font-size: 0.75rem;
+}
+[data-lettering="caps"] .btn[data-size="sm"] {
+  font-size: 0.6875rem;
+}
+[data-lettering="caps"] .btn[data-size="lg"] {
+  font-size: 0.8125rem;
 }
