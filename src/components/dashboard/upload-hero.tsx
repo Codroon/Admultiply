@@ -2,10 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Coins, UploadCloud } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { useDashboard } from "./dashboard-provider";
-import { UploadBay } from "./upload-bay";
+import { UploadBox } from "./upload-box";
 import { UploadConfirm } from "./upload-confirm";
 
 const ACCEPTED = ["video/mp4", "video/quicktime", "video/x-msvideo"];
@@ -24,7 +23,18 @@ const fmtDuration = (s: number) =>
   `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 const fmtSize = (b: number) => `${(b / (1024 * 1024)).toFixed(1)} MB`;
 
-export function UploadHero({ compact = false }: { compact?: boolean }) {
+/* The upload, from choosing a file to committing a token. It owns the file
+   input, the checks on what was chosen and the confirm step; the box it
+   shows first is UploadBox, which is only what it looks like. */
+export function UploadHero({
+  returning = false,
+  calling = 0,
+}: {
+  /** The customer has uploaded before. */
+  returning?: boolean;
+  /** Passed through to the box, to replay its highlight. */
+  calling?: number;
+}) {
   const { tokens, hd, startJob, openUpgrade } = useDashboard();
   const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -142,42 +152,12 @@ export function UploadHero({ compact = false }: { compact?: boolean }) {
           fmtDuration={fmtDuration}
           fmtSize={fmtSize}
         />
-      ) : compact ? (
-        /* Once there is work on the page the full bay would dominate it, but
-           the main action of the product should still not be a thin strip. */
-        <motion.button
-          type="button"
-          onClick={() => inputRef.current?.click()}
-          {...dragProps}
-          whileHover={{ y: -1 }}
-          transition={{ duration: 0.2 }}
-          className={`flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-colors sm:p-5 ${
-            dragging
-              ? "border-brand-500 bg-brand-500/[0.06]"
-              : "border-[var(--color-border-subtle)] bg-white hover:border-brand-500/50 dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/40"
-          }`}
-        >
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-500/10 text-brand-500">
-            <UploadCloud size={20} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-bold sm:text-base">
-              {dragging ? "Drop it, we'll take it from here" : "Multiply another ad"}
-            </span>
-            <span className="mt-0.5 block text-xs text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-              Video formats supported: MP4, MOV or AVI
-            </span>
-          </span>
-          <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-brand-500/30 sm:inline-flex">
-            Choose a video
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-500/10 px-2.5 py-1.5 text-[11px] font-bold text-brand-600 ring-1 ring-brand-500/20 dark:text-brand-400 sm:hidden">
-            <Coins size={11} />1
-          </span>
-        </motion.button>
       ) : (
-        <UploadBay
+        <UploadBox
           dragging={dragging}
+          returning={returning}
+          tokens={tokens}
+          calling={calling}
           onPick={() => inputRef.current?.click()}
           {...dragProps}
         />

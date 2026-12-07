@@ -1,6 +1,5 @@
 "use client";
 
-import { motion } from "framer-motion";
 import { Check } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { useDashboard } from "./dashboard-provider";
@@ -10,11 +9,12 @@ import { useDashboard } from "./dashboard-provider";
    The old pills tracked lifetime onboarding: have you ever uploaded, have you
    ever previewed, have you ever downloaded. That answers a question nobody
    asks. What the customer wants to know standing on this page is which part
-   of *this* job they are in and what happens next, which is why the screen
-   read as a set of panels rather than a process.
+   of *this* job they are in and what happens next.
 
    Three steps, derived from the job itself so it cannot drift from what the
-   page is actually showing. */
+   page is actually showing. Drawn as one quiet line under the headline: a
+   number, the words, and a hairline to the next. Only the step you are on
+   carries colour. */
 
 const STEPS = [
   { n: 1, label: "Upload your ad", short: "Upload" },
@@ -30,83 +30,49 @@ export function FlowRail() {
   const current = working ? 2 : done ? 3 : 1;
 
   return (
-    <ol className="flex items-center gap-1.5 sm:gap-2">
+    <ol className="flex items-center gap-2 sm:gap-3">
       {STEPS.map((s, i) => {
         const complete = s.n < current;
         const active = s.n === current;
         return (
-          /* shrink-0, not min-w-0. Adding the mark to each chip left the
-             labels no room and they truncated to "U...", "W...", "Dow..." on
-             a phone. The rail already sits in a scroller, so letting the
-             chips keep their width and swiping to step three beats three
-             steps nobody can read. */
-          <li key={s.n} className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <div
-              className={`flex items-center gap-1 rounded-full py-1.5 pl-1 pr-2 transition-colors sm:pl-1.5 sm:gap-2 sm:pr-3.5 ${
-                active
-                  ? "bg-brand-500/12 ring-1 ring-brand-500/25"
-                  : complete
-                    ? "bg-emerald-500/10"
-                    : "bg-black/[0.04] dark:bg-white/[0.05]"
-              }`}
-            >
+          <li
+            key={s.n}
+            aria-current={active ? "step" : undefined}
+            className="flex shrink-0 items-center gap-2 sm:gap-3"
+          >
+            <span className="flex items-center gap-1.5">
               <span
-                className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
-                  complete
-                    ? "bg-emerald-500 text-white"
-                    : active
-                      ? "bg-brand-500 text-white"
-                      : "bg-black/10 text-[var(--color-ink-muted)] dark:bg-white/15 dark:text-[var(--color-ink-dark-muted)]"
+                className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
+                  active
+                    ? "bg-brand-500 text-white"
+                    : complete
+                      ? "bg-[var(--color-ink)] text-white dark:bg-white dark:text-zinc-900"
+                      : "text-[var(--color-ink-muted)] ring-1 ring-inset ring-black/20 dark:text-[var(--color-ink-dark-muted)] dark:ring-white/25"
                 }`}
               >
-                {complete ? <Check size={11} strokeWidth={3.5} /> : s.n}
-                {active && (
-                  <motion.span
-                    aria-hidden
-                    animate={{ opacity: [0.5, 0, 0.5], scale: [1, 1.7, 1] }}
-                    transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
-                    className="absolute inset-0 rounded-full bg-brand-500"
-                  />
-                )}
+                {complete ? <Check size={10} strokeWidth={3.5} /> : s.n}
               </span>
               <span
-                className={`whitespace-nowrap text-[11px] font-semibold sm:text-xs ${
+                className={`whitespace-nowrap text-xs sm:text-[13px] ${
                   active
-                    ? "text-brand-600 dark:text-brand-400"
-                    : complete
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]"
+                    ? "font-medium text-[var(--color-ink)] dark:text-white"
+                    : "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]"
                 }`}
               >
                 <span className="sm:hidden">{s.short}</span>
                 <span className="hidden sm:inline">{s.label}</span>
               </span>
-
               {/* The mark closes every step, at the client's request. Dimmed
                   on the steps that are not the live one so three of them in a
-                  row read as a signature rather than three buttons. */}
-              {/* Two sizes rather than one, because every pixel in this chip
-                  is spent on the label at phone width. */}
+                  row read as a signature and not as three buttons. */}
               <LogoMark
-                size={11}
-                className={`shrink-0 transition-opacity sm:hidden ${
-                  active ? "opacity-100" : "opacity-45"
-                }`}
+                size={12}
+                className={`shrink-0 transition-opacity ${active ? "opacity-100" : "opacity-40"}`}
               />
-              <LogoMark
-                size={13}
-                className={`hidden shrink-0 transition-opacity sm:block ${
-                  active ? "opacity-100" : "opacity-45"
-                }`}
-              />
-            </div>
+            </span>
 
             {i < STEPS.length - 1 && (
-              <span
-                className={`h-px w-1 shrink-0 sm:w-4 ${
-                  complete ? "bg-emerald-500/40" : "bg-black/10 dark:bg-white/15"
-                }`}
-              />
+              <span aria-hidden className="h-px w-4 shrink-0 bg-black/15 dark:bg-white/20 sm:w-8" />
             )}
           </li>
         );

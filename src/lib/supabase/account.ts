@@ -27,6 +27,10 @@ export type Account = {
   periodEnd: string | null;
   /** True when the subscription is set to stop at periodEnd, not renew. */
   endsAtPeriodEnd: boolean;
+  /** When the monthly tokens next refill for an account with no
+      subscription, as an ISO date, or null. A subscriber's tokens arrive
+      with each payment, so for them the date to show is periodEnd. */
+  tokensRefillAt: string | null;
 };
 
 export async function currentAccount(): Promise<Account | null> {
@@ -84,5 +88,8 @@ export async function currentAccount(): Promise<Account | null> {
     subscribed: Boolean(profile?.stripe_subscription_id),
     periodEnd: (profile?.current_period_end as string | null | undefined) ?? null,
     endsAtPeriodEnd: Boolean(profile?.cancel_at_period_end),
+    tokensRefillAt: profile?.stripe_subscription_id
+      ? null
+      : ((profile?.tokens_renew_at as string | null | undefined) ?? null),
   };
 }

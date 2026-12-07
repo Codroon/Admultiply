@@ -526,6 +526,7 @@ export type Account = {
   subscribed?: boolean;
   periodEnd?: string | null;
   endsAtPeriodEnd?: boolean;
+  tokensRefillAt?: string | null;
 };
 
 /* What Stripe has told us about this account's subscription. */
@@ -536,12 +537,16 @@ export type Billing = {
   periodEnd: string | null;
   /** It stops at periodEnd instead of renewing. */
   endsAtPeriodEnd: boolean;
+  /** When the monthly tokens refill for an account with no subscription,
+      as an ISO date. Null for subscribers, whose date is periodEnd. */
+  tokensRefillAt: string | null;
 };
 
 const billingOf = (a: Account | null | undefined): Billing => ({
   subscribed: Boolean(a?.subscribed),
   periodEnd: a?.periodEnd ?? null,
   endsAtPeriodEnd: Boolean(a?.endsAtPeriodEnd),
+  tokensRefillAt: a?.tokensRefillAt ?? null,
 });
 
 export function DashboardProvider({

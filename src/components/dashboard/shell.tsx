@@ -2,41 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  Coins,
-  CreditCard,
-  Home,
-  Library,
-  LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Settings,
-  ArrowUpRight,
-} from "lucide-react";
-import { Logo, LogoMark } from "@/components/logo";
-import { WorkspaceSurface, WorkspaceThemeProvider } from "./workspace-theme";
-import { WorkspaceToggle } from "./workspace-toggle";
+import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Coins, Home, Library } from "lucide-react";
+import { LogoMark } from "@/components/logo";
 import { ToastProvider } from "@/components/ui/toast";
-import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
 import { DashboardProvider, useDashboard, type Account } from "./dashboard-provider";
+import { Avatar, ProfileMenu } from "./profile-menu";
 import { UpgradeModal } from "./upgrade-modal";
-import { getPlan, upgradeCta } from "@/lib/plans";
+import { WorkspaceSurface, WorkspaceThemeProvider } from "./workspace-theme";
 
 const NAV = [
   { href: "/dashboard", label: "Home", icon: Home },
-  { href: "/dashboard/library", label: "My Library", icon: Library },
-  { href: "/dashboard/billing", label: "Billing & Plan", icon: CreditCard },
+  { href: "/dashboard/library", label: "Library", icon: Library },
 ];
 
-const PAGE_TITLES: Record<string, string> = {
-  "/dashboard": "Home",
-  "/dashboard/library": "My Library",
-  "/dashboard/billing": "Billing & Plan",
-  "/dashboard/settings": "Settings",
-};
-
-const SIDEBAR_KEY = "admultiply-sidebar-collapsed";
+const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
+const edge = "border-black/[0.08] dark:border-white/[0.08]";
 
 export function DashboardShell({
   children,
@@ -59,275 +40,165 @@ export function DashboardShell({
   );
 }
 
+/* The frame around every dashboard screen.
+
+   A slim rail with the two places there are to go, Home and Library, and the
+   account at the foot of it. Everything about the account, the plan, the
+   tokens, settings, the theme and logging out, is one menu behind the avatar
+   so none of it takes a permanent place on screen. The page itself gets the
+   rest of the window, with no bar across the top.
+
+   On a phone the rail becomes a bar along the bottom edge with the same
+   three things in it, and the menu opens as a sheet from that edge. */
 function ShellInner({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { userName, email, plan, tokens } = useDashboard();
-  const [collapsed, setCollapsed] = useState(false);
+  const { userName, tokens } = useDashboard();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
-  useEffect(() => {
-    try {
-      setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1");
-    } catch {}
-  }, []);
-
-  const toggleSidebar = () => {
-    setCollapsed((c) => {
-      try {
-        localStorage.setItem(SIDEBAR_KEY, c ? "0" : "1");
-      } catch {}
-      return !c;
-    });
+  const toggleMenu = (e: MouseEvent<HTMLElement>) => {
+    opener.current = e.currentTarget;
+    setMenuOpen((o) => !o);
   };
 
   const isActive = (href: string) =>
     href === "/dashboard" ? pathname === href : pathname.startsWith(href);
 
+  const tokenWords = `${tokens} ${tokens === 1 ? "token" : "tokens"}`;
+
   return (
-    <div className="flex min-h-dvh bg-[var(--color-surface-muted)] dark:bg-[var(--color-surface-dark)]">
-      {/* Desktop sidebar, collapsible to an icon rail. It floats inset from
-          the window edge as its own panel, so the page reads as content with
-          tools beside it rather than a frame around it. */}
+    <div className="min-h-dvh">
+      {/* Desktop rail */}
       <aside
-        className={`fixed bottom-3 left-3 top-3 z-40 hidden flex-col rounded-2xl border border-black/[0.07] bg-white py-5 shadow-sm shadow-black/[0.03] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:border-white/[0.07] dark:bg-[var(--color-surface-dark-muted)] dark:shadow-none lg:flex ${
-          collapsed ? "w-[76px] px-3" : "w-60 px-4"
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 hidden w-[72px] flex-col items-center border-r bg-white pb-4 pt-5 dark:bg-[var(--color-surface-dark-muted)] lg:flex ${edge}`}
       >
-        <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2"}`}>
-          {collapsed ? (
-            <Link href="/dashboard" aria-label="AdMultiply home">
-              <LogoMark size={36} />
-            </Link>
-          ) : (
-            <Link href="/dashboard">
-              <Logo size={36} />
-            </Link>
-          )}
-          {!collapsed && (
-            <button
-              onClick={toggleSidebar}
-              aria-label="Collapse sidebar"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-black/5 hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:bg-white/10 dark:hover:text-white"
-            >
-              <PanelLeftClose size={16} />
-            </button>
-          )}
-        </div>
+        <Link href="/dashboard" aria-label="AdMultiply home" className="rounded-lg">
+          <LogoMark size={44} />
+        </Link>
 
-        {collapsed && (
-          <button
-            onClick={toggleSidebar}
-            aria-label="Expand sidebar"
-            className="mx-auto mt-4 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-black/5 hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:bg-white/10 dark:hover:text-white"
-          >
-            <PanelLeftOpen size={16} />
-          </button>
-        )}
-
-        <nav className={`flex flex-col gap-1 ${collapsed ? "mt-4" : "mt-8"}`}>
+        <nav aria-label="Main" className="mt-7 flex flex-col items-center gap-2">
           {NAV.map((item) => {
             const active = isActive(item.href);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`group relative flex items-center rounded-xl text-sm font-medium transition-colors ${
-                  collapsed ? "justify-center px-0 py-2.5" : "gap-3 px-3 py-2.5"
-                } ${
-                  active
-                    ? "bg-black/[0.05] text-[var(--color-ink)] dark:bg-white/[0.07] dark:text-white"
-                    : "text-[var(--color-ink-muted)] hover:bg-black/[0.04] hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:bg-white/5 dark:hover:text-white"
+                aria-current={active ? "page" : undefined}
+                className={`group flex w-14 flex-col items-center gap-1 rounded-lg text-[10.5px] font-medium transition-colors ${
+                  active ? "text-[var(--color-ink)] dark:text-white" : `${muted} hover:text-[var(--color-ink)] dark:hover:text-white`
                 }`}
               >
-                <item.icon size={18} strokeWidth={2} className={active ? "text-brand-500" : undefined} />
-                {!collapsed && item.label}
-                {collapsed && (
-                  <span className="pointer-events-none absolute left-full z-50 ml-3 whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 dark:bg-white dark:text-zinc-900">
-                    {item.label}
-                  </span>
-                )}
+                <span
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                    active
+                      ? "bg-black/[0.07] dark:bg-white/[0.1]"
+                      : "group-hover:bg-black/[0.05] dark:group-hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <item.icon size={18} strokeWidth={active ? 2.2 : 1.9} />
+                </span>
+                {item.label}
               </Link>
             );
           })}
         </nav>
 
-        <div className={`mt-auto flex flex-col ${collapsed ? "items-center gap-4" : "gap-3"}`}>
-          {collapsed ? (
-            <WorkspaceToggle />
-          ) : (
-            <div className="flex items-center justify-between px-2">
-              <span className="text-xs font-medium text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                Workspace
-              </span>
-              <WorkspaceToggle />
-            </div>
-          )}
-          <AccountMenu
-            name={userName}
-            email={email}
-            planName={getPlan(plan).name}
-            upgradeLabel={upgradeCta(plan)}
-            collapsed={collapsed}
-          />
+        <div className="mt-auto flex flex-col items-center gap-3">
+          {/* The balance, always in view. It goes where more of them are. */}
+          <Link
+            href="/dashboard/billing#plans"
+            aria-label={`${tokenWords} left. Get more`}
+            title={`${tokenWords} left`}
+            className={`flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-xs font-semibold transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.06] ${
+              tokens <= 0 ? "text-red-600 dark:text-red-400" : ""
+            }`}
+          >
+            <Coins size={17} className={tokens <= 0 ? undefined : "text-brand-500"} />
+            {tokens}
+          </Link>
+          <button
+            type="button"
+            data-profile-trigger
+            aria-label="Account"
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            onClick={toggleMenu}
+            className={`rounded-full outline-offset-2 transition-shadow focus-visible:outline-2 focus-visible:outline-brand-500 ${
+              menuOpen
+                ? "ring-2 ring-black/25 ring-offset-2 ring-offset-white dark:ring-white/40 dark:ring-offset-[var(--color-surface-dark-muted)]"
+                : "hover:ring-2 hover:ring-black/10 hover:ring-offset-2 hover:ring-offset-white dark:hover:ring-white/20 dark:hover:ring-offset-[var(--color-surface-dark-muted)]"
+            }`}
+          >
+            <Avatar name={userName} className="h-9 w-9 text-sm" />
+          </button>
         </div>
       </aside>
 
-      {/* Mobile top bar */}
-      <header className="fixed inset-x-0 top-0 z-40 flex items-center justify-between border-b border-[var(--color-border-subtle)] bg-white/90 px-4 py-3 backdrop-blur-xl dark:border-[var(--color-border-dark-subtle)] dark:bg-[var(--color-surface-dark-muted)]/90 lg:hidden">
+      {/* Phone top bar */}
+      <header
+        className={`fixed inset-x-0 top-0 z-40 flex h-14 items-center justify-between border-b bg-[var(--color-canvas)]/90 px-4 backdrop-blur-xl dark:bg-[var(--color-canvas-dark)]/90 lg:hidden ${edge}`}
+      >
         <Link href="/dashboard" aria-label="AdMultiply home">
           <LogoMark size={36} />
         </Link>
-        <div className="flex items-center gap-2">
-          <TokenChip tokens={tokens} />
-          <WorkspaceToggle />
-        </div>
+        <Link
+          href="/dashboard/billing#plans"
+          aria-label={`${tokenWords} left. Get more`}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold ${edge} ${
+            tokens <= 0 ? "text-red-600 dark:text-red-400" : ""
+          }`}
+        >
+          <Coins size={14} className={tokens <= 0 ? undefined : "text-brand-500"} />
+          {tokenWords}
+        </Link>
       </header>
 
-      {/* Main column */}
-      <div
-        className={`flex min-w-0 flex-1 flex-col pb-20 pt-16 transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:pb-0 lg:pt-0 ${
-          collapsed ? "lg:ml-[88px]" : "lg:ml-[252px]"
-        }`}
-      >
-        {/* Desktop topbar, page context left, tokens right */}
-        <div className="sticky top-0 z-30 hidden items-center justify-between border-b border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)]/80 px-8 py-3.5 backdrop-blur-xl dark:border-[var(--color-border-dark-subtle)] dark:bg-[var(--color-surface-dark)]/80 lg:flex">
-          <span className="text-sm font-semibold text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-            {PAGE_TITLES[pathname] ?? "Dashboard"}
-          </span>
-          <div className="flex items-center gap-3">
-            <TokenChip tokens={tokens} />
-            {/* "Get more" lands on Billing & Plan, scrolled to the plan grid, 
-                at launch each plan button opens Stripe checkout. */}
-            <Link
-              href="/dashboard/billing#plans"
-              className="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
-            >
-              Get more
-            </Link>
-          </div>
-        </div>
-
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      {/* The page */}
+      <div className="flex min-h-dvh min-w-0 flex-col pb-[calc(4.25rem+env(safe-area-inset-bottom))] pt-14 lg:pb-0 lg:pl-[72px] lg:pt-0">
+        <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
           {children}
         </main>
       </div>
 
-      {/* Mobile bottom tab bar */}
+      {/* Phone bottom bar */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-40 flex items-stretch justify-around border-t border-[var(--color-border-subtle)] bg-white/95 backdrop-blur-xl dark:border-[var(--color-border-dark-subtle)] dark:bg-[var(--color-surface-dark-muted)]/95 lg:hidden"
+        aria-label="Main"
+        className={`fixed inset-x-0 bottom-0 z-40 flex items-stretch border-t bg-white/95 backdrop-blur-xl dark:bg-[var(--color-surface-dark-muted)]/95 lg:hidden ${edge}`}
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        {[...NAV, { href: "/dashboard/settings", label: "Settings", icon: Settings }].map(
-          (item) => (
+        {NAV.map((item) => {
+          const active = isActive(item.href);
+          return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-1 flex-col items-center gap-1 py-2.5 text-[10px] font-semibold transition-colors ${
-                isActive(item.href)
-                  ? "text-brand-500"
-                  : "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]"
+              aria-current={active ? "page" : undefined}
+              className={`flex flex-1 flex-col items-center gap-1 pb-2 pt-2.5 text-[10.5px] font-medium ${
+                active ? "text-[var(--color-ink)] dark:text-white" : muted
               }`}
             >
-              <item.icon size={19} strokeWidth={2} />
-              {item.label === "Billing & Plan"
-                ? "Billing"
-                : item.label === "My Library"
-                  ? "Library"
-                  : item.label}
+              <item.icon size={20} strokeWidth={active ? 2.2 : 1.9} />
+              {item.label}
             </Link>
-          )
-        )}
+          );
+        })}
+        <button
+          type="button"
+          data-profile-trigger
+          aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          onClick={toggleMenu}
+          className={`flex flex-1 flex-col items-center gap-1 pb-2 pt-2.5 text-[10.5px] font-medium ${
+            menuOpen ? "text-[var(--color-ink)] dark:text-white" : muted
+          }`}
+        >
+          <Avatar name={userName} className="h-5 w-5 text-[10px]" />
+          Account
+        </button>
       </nav>
+
+      <ProfileMenu open={menuOpen} onClose={closeMenu} trigger={opener} />
     </div>
-  );
-}
-
-function TokenChip({ tokens }: { tokens: number }) {
-  const empty = tokens <= 0;
-  return (
-    <Link
-      href="/dashboard/billing#plans"
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ring-1 transition-colors ${
-        empty
-          ? "bg-red-500/10 text-red-600 ring-red-500/20 dark:text-red-400"
-          : "bg-brand-500/10 text-brand-600 ring-brand-500/20 hover:bg-brand-500/15 dark:text-brand-400"
-      }`}
-    >
-      <Coins size={13} />
-      {tokens} {tokens === 1 ? "token" : "tokens"}
-    </Link>
-  );
-}
-
-function AccountMenu({
-  name,
-  email,
-  planName,
-  upgradeLabel,
-  collapsed,
-}: {
-  name: string;
-  email: string;
-  planName: string;
-  upgradeLabel: string | null;
-  collapsed: boolean;
-}) {
-  const avatar = (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600 text-sm font-bold uppercase text-white">
-      {name.charAt(0)}
-    </span>
-  );
-
-  return (
-    <Dropdown
-      side="top"
-      align="start"
-      trigger={
-        collapsed ? (
-          <div className="flex justify-center py-1">{avatar}</div>
-        ) : (
-          <div className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/5">
-            {avatar}
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">{name}</span>
-              <span className="block truncate text-[11px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                {planName} plan
-              </span>
-            </span>
-          </div>
-        )
-      }
-    >
-      <div className="border-b border-[var(--color-border-subtle)] px-3 py-2 dark:border-[var(--color-border-dark-subtle)]">
-        <p className="truncate text-xs font-semibold">{email}</p>
-      </div>
-      <div className="pt-1">
-        {upgradeLabel && (
-          <Link href="/dashboard/billing#plans">
-            <DropdownItem icon={<ArrowUpRight size={14} />}>{upgradeLabel}</DropdownItem>
-          </Link>
-        )}
-        <Link href="/dashboard/settings">
-          <DropdownItem icon={<Settings size={14} />}>Settings</DropdownItem>
-        </Link>
-        {/* A form, not an onClick, because signing out is a POST. A GET would
-            let any other site sign someone out with an image tag, and a real
-            form still works if the JavaScript has not loaded.
-
-            stopPropagation is load bearing. The menu panel closes itself on
-            any click inside it, and a submit button that leaves the DOM before
-            the browser gets to it submits nothing. Letting the menu stay open
-            costs nothing here, the page navigates away a moment later. */}
-        <form action="/auth/signout" method="post">
-          <DropdownItem
-            type="submit"
-            onClick={(event) => event.stopPropagation()}
-            icon={<LogOut size={14} />}
-            danger
-          >
-            Log out
-          </DropdownItem>
-        </form>
-      </div>
-    </Dropdown>
   );
 }

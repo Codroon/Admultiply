@@ -28,6 +28,20 @@ const sizes: Record<Size, string> = {
   lg: "h-12 px-6 text-sm gap-2",
 };
 
+const base =
+  "btn inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-45";
+
+/* The same look for something that is not a <button>: a link that goes
+   somewhere but should read as an action. A button inside a link is not
+   valid HTML, so the link wears the classes itself. */
+export function buttonClass({
+  variant = "primary",
+  size = "md",
+  className = "",
+}: { variant?: Variant; size?: Size; className?: string } = {}) {
+  return `${base} ${variants[variant]} ${sizes[size]} ${className}`;
+}
+
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant;
   size?: Size;
@@ -43,7 +57,7 @@ export const Button = forwardRef<HTMLButtonElement, Props>(function Button(
       ref={ref}
       disabled={disabled || loading}
       data-size={size}
-      className={`btn inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-45 ${variants[variant]} ${sizes[size]} ${className}`}
+      className={buttonClass({ variant, size, className })}
       {...props}
     >
       {loading && <Loader2 size={14} className="animate-spin" />}

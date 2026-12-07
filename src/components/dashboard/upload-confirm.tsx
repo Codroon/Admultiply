@@ -1,6 +1,7 @@
 "use client";
 
 import { Captions, Coins, Lock } from "lucide-react";
+import { buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 /* The moment a token gets spent.
@@ -54,7 +55,7 @@ export function UploadConfirm({
   return (
     <Card className="overflow-hidden">
       <div className="border-b border-[var(--color-border-subtle)] px-5 py-3 dark:border-[var(--color-border-dark-subtle)]">
-        <p className="text-[10px] font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
+        <p className="label-caps text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
           Ready when you are
         </p>
       </div>
@@ -72,7 +73,7 @@ export function UploadConfirm({
           }`}
         >
           <div
-            className={`overflow-hidden rounded-xl bg-black ring-1 ring-black/10 dark:ring-white/10 ${
+            className={`overflow-hidden rounded-lg bg-black ring-1 ring-black/10 dark:ring-white/10 ${
               portrait ? "aspect-[9/16]" : "aspect-video"
             }`}
           >
@@ -105,7 +106,7 @@ export function UploadConfirm({
           <button
             type="button"
             onClick={hd ? onToggleCaptions : onUpgrade}
-            className="mt-4 flex w-full items-start gap-3 rounded-xl border border-[var(--color-border-subtle)] p-3 text-left transition-colors hover:border-brand-500/40 dark:border-[var(--color-border-dark-subtle)]"
+            className="mt-4 flex w-full items-start gap-3 rounded-lg border border-black/15 p-3 text-left transition-colors hover:border-black/30 dark:border-white/15 dark:hover:border-white/30"
           >
             <Captions
               size={17}
@@ -119,7 +120,7 @@ export function UploadConfirm({
               <span className="flex items-center gap-2 text-sm font-semibold">
                 Add captions
                 {!hd && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-600 dark:text-brand-400">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-brand-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-600 dark:text-brand-400">
                     <Lock size={9} />
                     Plus
                   </span>
@@ -155,10 +156,10 @@ export function UploadConfirm({
             <button
               type="button"
               onClick={onSubmit}
-              className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-brand-500 px-6 py-4 text-base font-bold text-white shadow-[0_8px_28px_-10px_rgba(249,115,22,0.9)] transition-all hover:bg-brand-600 active:scale-[0.995]"
+              className={buttonClass({ size: "lg", className: "h-14 w-full gap-2.5 text-base" })}
             >
               Multiply this ad
-              <span className="flex items-center gap-1 rounded-full bg-black/15 px-2.5 py-1 text-xs font-bold">
+              <span className="flex items-center gap-1 rounded-md bg-black/15 px-2 py-1 text-xs font-semibold">
                 <Coins size={12} />
                 {noTokens ? "No tokens left" : "1 token"}
               </span>
