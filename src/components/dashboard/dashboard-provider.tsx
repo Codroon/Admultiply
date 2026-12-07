@@ -136,6 +136,13 @@ type Ctx = State & {
   upgradeOpen: boolean;
   openUpgrade: () => void;
   closeUpgrade: () => void;
+  /** The plans, full screen. Every way to more tokens or a bigger plan
+      opens this, from wherever the customer happens to be. */
+  plansOpen: boolean;
+  openPlans: () => void;
+  closePlans: () => void;
+  /** The name on screen, after the account page has saved a new one. */
+  setUserName: (name: string) => void;
 };
 
 const DashboardContext = createContext<Ctx | null>(null);
@@ -570,6 +577,13 @@ export function DashboardProvider({
       : INITIAL_STATE
   );
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [plansOpen, setPlansOpen] = useState(false);
+  const openPlans = useCallback(() => setPlansOpen(true), []);
+  const closePlans = useCallback(() => setPlansOpen(false), []);
+  const setUserName = useCallback(
+    (name: string) => setState((s) => ({ ...s, userName: name })),
+    []
+  );
   const [billing, setBilling] = useState<Billing>(() => billingOf(account));
   const hasAccount = Boolean(account);
   /* With an account and a pipeline, the library is the server's. */
@@ -1173,6 +1187,10 @@ export function DashboardProvider({
         upgradeOpen,
         openUpgrade: () => setUpgradeOpen(true),
         closeUpgrade: () => setUpgradeOpen(false),
+        plansOpen,
+        openPlans,
+        closePlans,
+        setUserName,
       }}
     >
       {children}

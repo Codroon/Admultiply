@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { currentAccount } from "@/lib/supabase/account";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { isStatus, statusLabel } from "@/lib/feedback";
 
 /* What staff can change from the admin.
  *
@@ -118,5 +119,62 @@ export async function setSuspended(userId: string, suspended: boolean): Promise<
   return {
     ok: true,
     message: suspended ? "Account suspended. They cannot sign in." : "Account reactivated.",
+  };
+}
+
+/* Product feedback. A status is what a customer sees next to their post
+   (Planned, In progress, Done, Not planned). Hiding takes a post off the
+   customers' list without deleting what was written, and can be undone. */
+export async function setFeedbackStatus(postId: string, status: string): Promise<Result> {
+  const who = await staff();
+  if (!who) return denied;
+  if (typeof postId !== "string" || !uuid.test(postId)) return { ok: false, message: "That post does not exist." };
+  if (!isStatus(status)) return { ok: false, message: "That is not a status." };
+
+  const { data, error } = await who.db
+    .from("feedback_posts")
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq("id", postId)
+    .select("user_id")
+    .maybeSingle();
+  if (error || !data) {
+    if (error) console.error("[admin] feedback status failed:", error.message);
+    return { ok: false, message: "Nothing changed. Try again." };
+  }
+  await who.db.from("admin_actions").insert({
+    actor: who.account.id,
+    action: "feedback_status",
+    target_user: data.user_id,
+    detail: { post: postId, status },
+  });
+  refresh();
+  return { ok: true, message: `Marked as ${statusLabel(status).toLowerCase()}.` };
+}
+
+export async function setFeedbackHidden(postId: string, hidden: boolean): Promise<Result> {
+  const who = await staff();
+  if (!who) return denied;
+  if (typeof postId !== "string" || !uuid.test(postId)) return { ok: false, message: "That post does not exist." };
+
+  const { data, error } = await who.db
+    .from("feedback_posts")
+    .update({ hidden: Boolean(hidden), updated_at: new Date().toISOString() })
+    .eq("id", postId)
+    .select("user_id")
+    .maybeSingle();
+  if (error || !data) {
+    if (error) console.error("[admin] feedback hide failed:", error.message);
+    return { ok: false, message: "Nothing changed. Try again." };
+  }
+  await who.db.from("admin_actions").insert({
+    actor: who.account.id,
+    action: hidden ? "feedback_hide" : "feedback_show",
+    target_user: data.user_id,
+    detail: { post: postId },
+  });
+  refresh();
+  return {
+    ok: true,
+    message: hidden ? "Hidden. Customers no longer see it." : "Back on the list.",
   };
 }

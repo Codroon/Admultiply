@@ -1,7 +1,6 @@
 "use client";
 
 import type { DragEvent } from "react";
-import Link from "next/link";
 import { Coins, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -25,6 +24,7 @@ export function UploadBox({
   tokens,
   calling = 0,
   onPick,
+  onGetMore,
   onDragOver,
   onDragLeave,
   onDrop,
@@ -39,6 +39,8 @@ export function UploadBox({
       screen. */
   calling?: number;
   onPick: () => void;
+  /** Where "Get more" leads when the tokens have run out. */
+  onGetMore: () => void;
   onDragOver: (e: DragEvent) => void;
   onDragLeave: () => void;
   onDrop: (e: DragEvent) => void;
@@ -109,13 +111,16 @@ export function UploadBox({
         {none ? (
           <span className="inline-flex items-center gap-2">
             <span className="font-medium text-red-600 dark:text-red-400">No tokens left</span>
-            <Link
-              href="/dashboard/billing#plans"
-              onClick={(e) => e.stopPropagation()}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onGetMore();
+              }}
               className="font-medium text-[var(--color-ink)] underline underline-offset-2 dark:text-white"
             >
               Get more
-            </Link>
+            </button>
           </span>
         ) : (
           <span>

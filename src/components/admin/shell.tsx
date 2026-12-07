@@ -14,6 +14,7 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  MessageSquare,
   RefreshCw,
   Search,
   Users,
@@ -38,6 +39,7 @@ const NAV = [
   { path: "/ai-usage", label: "AI Usage & Cost", icon: BarChart3 },
   { path: "/billing", label: "Billing", icon: CreditCard },
   { path: "/waitlist", label: "Waitlist", icon: ListChecks },
+  { path: "/feedback", label: "Feedback", icon: MessageSquare },
 ];
 
 /* The section a pathname is in, whichever address it came from. Reading it

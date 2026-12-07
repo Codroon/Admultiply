@@ -18,6 +18,7 @@ import {
   Film,
   Gauge,
   ListChecks,
+  MessageSquare,
   Search,
   User,
   Users,
@@ -40,6 +41,7 @@ const PAGES: Item[] = [
   { id: "p-ai", label: "AI Usage & Cost", hint: "Spend per provider, tokens", icon: <BarChart3 size={15} />, href: "/ai-usage", group: "Go to" },
   { id: "p-billing", label: "Billing", hint: "Subscriptions and invoices from Stripe", icon: <CreditCard size={15} />, href: "/billing", group: "Go to" },
   { id: "p-waitlist", label: "Waitlist", hint: "Pre-launch signups", icon: <ListChecks size={15} />, href: "/waitlist", group: "Go to" },
+  { id: "p-feedback", label: "Feedback", hint: "What customers asked for, by votes", icon: <MessageSquare size={15} />, href: "/feedback", group: "Go to" },
 ];
 
 const SHORTCUTS: Item[] = [

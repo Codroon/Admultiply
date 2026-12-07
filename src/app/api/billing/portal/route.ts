@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
     const session = await api.billingPortal.sessions.create({
       customer,
       configuration: await portalConfiguration(api),
-      return_url: `${request.nextUrl.origin}/dashboard/billing`,
+      return_url: `${request.nextUrl.origin}/dashboard/settings/subscription`,
     });
     return NextResponse.json({ ok: true, url: session.url });
   } catch (e) {

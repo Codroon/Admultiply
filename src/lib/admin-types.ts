@@ -10,6 +10,8 @@
      token history  public.token_events, written by a trigger on every change
                     to a balance (supabase/migrations/0004_admin.sql)
      staff record   public.admin_actions
+     feedback       public.feedback_posts, what customers asked for and how
+                    many voted for each (supabase/migrations/0005_feedback.sql)
      billing        Stripe itself: subscriptions, invoices, the mode
      health         a live check of each service at the moment of loading
 
@@ -17,6 +19,7 @@
    plain numbers.
 --------------------------------------------------------------------------- */
 
+import type { FeedbackCategory, FeedbackStatus } from "./feedback";
 import type { PlanId } from "./plans";
 
 /* -------------------------------------------------------------------------- */
@@ -212,6 +215,9 @@ export const ACTION_LABEL: Record<string, string> = {
   retry_job: "Retried a job",
   suspend: "Suspended an account",
   reactivate: "Reactivated an account",
+  feedback_status: "Changed a feedback post's status",
+  feedback_hide: "Hid a feedback post",
+  feedback_show: "Put a feedback post back",
 };
 
 /* -------------------------------------------------------------------------- */
@@ -317,6 +323,26 @@ export type WaitlistEntry = {
 };
 
 /* -------------------------------------------------------------------------- */
+/* Product feedback                                                           */
+/* -------------------------------------------------------------------------- */
+
+export type FeedbackEntry = {
+  id: string;
+  userId: string;
+  title: string;
+  details: string;
+  category: FeedbackCategory;
+  status: FeedbackStatus;
+  /** How many customers voted for it, the author included. */
+  votes: number;
+  /** Taken off the customers' list by staff. */
+  hidden: boolean;
+  /** The attached file's name, or null. */
+  attachment: string | null;
+  createdAt: number;
+};
+
+/* -------------------------------------------------------------------------- */
 /* Everything one page load gets                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -329,6 +355,7 @@ export type AdminSnapshot = {
   ledger: LedgerEntry[];
   actions: AdminAction[];
   waitlist: WaitlistEntry[];
+  feedback: FeedbackEntry[];
   services: ServiceHealth[];
   queue: QueueHealth;
   billing: BillingSnapshot;

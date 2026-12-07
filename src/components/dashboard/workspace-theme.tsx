@@ -144,7 +144,7 @@ export function useWorkspaceTheme() {
 /* True on the server and while React is hydrating what the server sent,
    false for anything rendered in the browser afterwards. */
 const never = () => () => {};
-const useFromServer = () =>
+export const useFromServer = () =>
   useSyncExternalStore(
     never,
     () => false,

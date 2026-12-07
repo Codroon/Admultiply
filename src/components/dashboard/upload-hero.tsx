@@ -35,7 +35,7 @@ export function UploadHero({
   /** Passed through to the box, to replay its highlight. */
   calling?: number;
 }) {
-  const { tokens, hd, startJob, openUpgrade } = useDashboard();
+  const { tokens, hd, startJob, openUpgrade, openPlans } = useDashboard();
   const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -94,8 +94,10 @@ export function UploadHero({
 
   const submit = () => {
     if (!picked) return;
+    // Out of tokens is a question of which plan, so it opens the plans. The
+    // paywall modal is about hi res downloads and would be the wrong answer.
     if (tokens <= 0) {
-      openUpgrade();
+      openPlans();
       return;
     }
     const res = startJob(
@@ -159,6 +161,7 @@ export function UploadHero({
           tokens={tokens}
           calling={calling}
           onPick={() => inputRef.current?.click()}
+          onGetMore={openPlans}
           {...dragProps}
         />
       )}

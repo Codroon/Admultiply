@@ -36,6 +36,22 @@
   }
 }
 
+/* The sidebar open to its full width.
+
+   Desktop only: a phone has the bar along the bottom instead. The shell
+   carries `data-sidebar`, and `data-slim` on the screens that bring a list of
+   their own (Settings), where the sidebar stays narrow whatever was chosen.
+
+   `:is()` and not `:where()`, so a class written with this variant beats the
+   plain `lg:` one sitting next to it on the same element. */
+@custom-variant wide {
+  @media (min-width: 64rem) {
+    &:is(.shell[data-sidebar="open"]:not([data-slim]) *) {
+      @slot;
+    }
+  }
+}
+
 @theme {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-display), var(--font-inter), ui-sans-serif, sans-serif;
@@ -364,25 +380,22 @@ body:has(.ws-system) {
   text-transform: uppercase;
 }
 
-/* Button lettering, both ways, until one is chosen.
-
-   Buttons are set in the body face by default. Inside an element marked
-   `data-lettering="caps"` they are set in capitals in the mono face. The kit
-   page shows the two side by side; once one is picked the other goes and
-   this block goes with it. Unlayered on purpose, so it wins over the size
-   utilities on the button. */
-[data-lettering="caps"] .btn {
+/* Button lettering: capitals in the mono face, the same voice as the small
+   labels above a group. Unlayered on purpose, so it wins over any text size
+   utility a button is given and every button reads the same. */
+.btn {
   font-family: var(--font-mono);
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.06em;
+  /* A mono space is a whole letter wide, and tracking widens it again. */
   word-spacing: -0.2em;
   font-size: 0.75rem;
 }
-[data-lettering="caps"] .btn[data-size="sm"] {
+.btn.btn-sm {
   font-size: 0.6875rem;
 }
-[data-lettering="caps"] .btn[data-size="lg"] {
+.btn.btn-lg {
   font-size: 0.8125rem;
 }
 

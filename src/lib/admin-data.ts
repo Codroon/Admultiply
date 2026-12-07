@@ -3,6 +3,7 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { planForPrice, stripe, KEEPS_PLAN } from "@/lib/billing";
 import { PLANS, getPlan, type PlanId } from "@/lib/plans";
+import { isCategory, isStatus } from "@/lib/feedback";
 import type {
   AdminAction,
   AdminJob,
@@ -14,6 +15,7 @@ import type {
   BillingMismatch,
   BillingSnapshot,
   BillingSubscription,
+  FeedbackEntry,
   JobStage,
   LedgerEntry,
   LedgerReason,
@@ -533,6 +535,7 @@ export async function loadAdminSnapshot(admin: AdminSnapshot["admin"]): Promise<
     ledger: [],
     actions: [],
     waitlist: [],
+    feedback: [],
     services: [],
     queue: { depth: 0, processing: 0, slots: null, oldestWaitS: 0 },
     billing: { mode: "off", error: null, subscriptions: [], invoices: [], mismatches: [], mrrCents: 0, currency: "usd" },
@@ -560,7 +563,7 @@ export async function loadAdminSnapshot(admin: AdminSnapshot["admin"]): Promise<
     }
   };
 
-  const [authUsers, profiles, jobRows, ledgerRows, actionRows, waitRows] = await Promise.all([
+  const [authUsers, profiles, jobRows, ledgerRows, actionRows, waitRows, feedbackRows] = await Promise.all([
     allAuthUsers(db).catch((e) => {
       problems.push(`Sign in details could not be read: ${e instanceof Error ? e.message : String(e)}`);
       return [] as User[];
@@ -583,6 +586,9 @@ export async function loadAdminSnapshot(admin: AdminSnapshot["admin"]): Promise<
     ),
     read<Record<string, unknown>[]>("Waitlist", async () =>
       await db.from("waitlist").select("*").order("created_at", { ascending: false }).limit(5000)
+    ),
+    read<Record<string, unknown>[]>("Product feedback", async () =>
+      await db.from("feedback_posts").select("*").order("votes", { ascending: false }).limit(2000)
     ),
   ]);
 
@@ -626,6 +632,19 @@ export async function loadAdminSnapshot(admin: AdminSnapshot["admin"]): Promise<
     surveyed: Boolean(r.survey_completed),
   }));
 
+  const feedback: FeedbackEntry[] = (feedbackRows ?? []).map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    title: String(r.title ?? ""),
+    details: String(r.details ?? ""),
+    category: isCategory(r.category) ? r.category : "feature",
+    status: isStatus(r.status) ? r.status : "open",
+    votes: Number(r.votes ?? 0),
+    hidden: Boolean(r.hidden),
+    attachment: r.attachment_key ? String(r.attachment_name ?? "File") : null,
+    createdAt: ms(r.created_at as string) ?? 0,
+  }));
+
   const stripeRead = await stripeP;
   const billing = readBilling(users, stripeRead);
   if (billing.error) problems.push(billing.error);
@@ -650,6 +669,7 @@ export async function loadAdminSnapshot(admin: AdminSnapshot["admin"]): Promise<
     ledger,
     actions,
     waitlist,
+    feedback,
     services: services(pipeline, dbMs, dbError, billing, stripeRead.ms),
     queue,
     billing,

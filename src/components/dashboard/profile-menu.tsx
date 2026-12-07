@@ -2,8 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { ArrowUpRight, ChevronRight, LogOut, Palette, Settings } from "lucide-react";
-import { buttonClass } from "@/components/ui/button";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  LogOut,
+  MessageSquare,
+  Palette,
+  Settings,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/ui/meter";
 import { Segmented } from "@/components/ui/segmented";
 import { day } from "@/lib/dates";
@@ -97,7 +104,7 @@ export function ProfileMenu({
         role="dialog"
         aria-label="Account"
         tabIndex={-1}
-        className="fixed inset-x-0 bottom-0 z-[70] max-h-[88dvh] animate-[sheet-up_0.28s_cubic-bezier(0.22,1,0.36,1)] overflow-y-auto rounded-t-2xl bg-white p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-2xl outline-none dark:bg-[var(--color-surface-dark-card)] lg:inset-x-auto lg:bottom-4 lg:left-[84px] lg:w-[324px] lg:animate-[pop-in_0.16s_ease-out] lg:rounded-xl lg:p-2 lg:shadow-xl lg:shadow-black/10 lg:ring-1 lg:ring-black/[0.08] dark:lg:shadow-black/40 dark:lg:ring-white/[0.1]"
+        className="fixed inset-x-0 bottom-0 z-[70] max-h-[88dvh] animate-[sheet-up_0.28s_cubic-bezier(0.22,1,0.36,1)] overflow-y-auto rounded-t-2xl bg-white p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-2xl outline-none dark:bg-[var(--color-surface-dark-card)] lg:inset-x-auto lg:bottom-4 lg:left-[84px] lg:w-[324px] wide:left-[260px] lg:animate-[pop-in_0.16s_ease-out] lg:rounded-xl lg:p-2 lg:shadow-xl lg:shadow-black/10 lg:ring-1 lg:ring-black/[0.08] dark:lg:shadow-black/40 dark:lg:ring-white/[0.1]"
       >
         <span
           aria-hidden
@@ -110,7 +117,7 @@ export function ProfileMenu({
 }
 
 function MenuBody({ onNavigate }: { onNavigate: () => void }) {
-  const { userName, email, plan, tokens, billing } = useDashboard();
+  const { userName, email, plan, tokens, billing, openPlans } = useDashboard();
   const { mode, setMode } = useWorkspaceTheme();
   const current = getPlan(plan);
   const cta = upgradeCta(plan);
@@ -129,7 +136,7 @@ function MenuBody({ onNavigate }: { onNavigate: () => void }) {
   return (
     <>
       <Link
-        href="/dashboard/billing"
+        href="/dashboard/settings/account"
         onClick={onNavigate}
         className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
       >
@@ -156,14 +163,17 @@ function MenuBody({ onNavigate }: { onNavigate: () => void }) {
         />
         {when && <p className={`mt-2 text-xs ${muted}`}>{when}</p>}
         {cta && (
-          <Link
-            href="/dashboard/billing#plans"
-            onClick={onNavigate}
-            className={buttonClass({ size: "sm", className: "mt-3 w-full" })}
+          <Button
+            size="sm"
+            className="mt-3 w-full"
+            onClick={() => {
+              onNavigate();
+              openPlans();
+            }}
           >
             {cta}
             <ArrowUpRight size={13} />
-          </Link>
+          </Button>
         )}
       </div>
 
@@ -179,6 +189,10 @@ function MenuBody({ onNavigate }: { onNavigate: () => void }) {
           </span>
           <Segmented label="Theme" size="sm" value={mode} onChange={setMode} options={THEMES} />
         </div>
+        <Link href="/dashboard/feedback" onClick={onNavigate} className={row}>
+          <MessageSquare size={16} />
+          Product feedback
+        </Link>
       </div>
 
       <div className="mt-2 border-t border-black/[0.08] pt-2 dark:border-white/[0.08]">

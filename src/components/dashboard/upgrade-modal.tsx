@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Check, Lock } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
@@ -11,7 +10,7 @@ import { useDashboard } from "./dashboard-provider";
    tier). Names the exact capability being unlocked; the already-rendered
    assets un-gate on upgrade with no re-render and no token cost. */
 export function UpgradeModal() {
-  const { upgradeOpen, closeUpgrade } = useDashboard();
+  const { upgradeOpen, closeUpgrade, openPlans } = useDashboard();
   const entry = firstHdPlan();
 
   return (
@@ -49,11 +48,16 @@ export function UpgradeModal() {
         </ul>
 
         <div className="mt-6 flex w-full flex-col gap-2">
-          <Link href="/dashboard/billing" onClick={closeUpgrade} className="w-full">
-            <Button size="lg" className="w-full">
-              {`See plans, from $${entry.price}/mo`}
-            </Button>
-          </Link>
+          <Button
+            size="lg"
+            className="w-full"
+            onClick={() => {
+              closeUpgrade();
+              openPlans();
+            }}
+          >
+            {`See plans, from $${entry.price}/mo`}
+          </Button>
           <Button variant="ghost" size="md" onClick={closeUpgrade}>
             Keep low-res, watermarked videos
           </Button>

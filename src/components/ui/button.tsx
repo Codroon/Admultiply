@@ -21,15 +21,17 @@ const variants: Record<Variant, string> = {
 };
 
 /* Heights are fixed so a button, an input and a segmented control of the same
-   size line up on one row without anyone adjusting padding. */
+   size line up on one row without anyone adjusting padding. The lettering,
+   capitals in the mono face, is set by `.btn` in globals.css, with `btn-sm`
+   and `btn-lg` for the two other sizes. */
 const sizes: Record<Size, string> = {
-  sm: "h-8 px-3 text-xs gap-1.5",
-  md: "h-10 px-4 text-sm gap-2",
-  lg: "h-12 px-6 text-sm gap-2",
+  sm: "btn-sm h-8 px-3 gap-1.5",
+  md: "h-10 px-4 gap-2",
+  lg: "btn-lg h-12 px-6 gap-2",
 };
 
 const base =
-  "btn inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-45";
+  "btn inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-45";
 
 /* The same look for something that is not a <button>: a link that goes
    somewhere but should read as an action. A button inside a link is not
@@ -56,7 +58,6 @@ export const Button = forwardRef<HTMLButtonElement, Props>(function Button(
     <button
       ref={ref}
       disabled={disabled || loading}
-      data-size={size}
       className={buttonClass({ variant, size, className })}
       {...props}
     >

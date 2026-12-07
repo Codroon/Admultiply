@@ -79,12 +79,10 @@ function Specimen({ tag, spec, children }: { tag: string; spec: string; children
 const oldButton =
   "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold";
 
-function ButtonSet({ title, caps }: { title: string; caps: boolean }) {
+function ButtonSet() {
   return (
-    <Card className="p-5 sm:p-6" data-lettering={caps ? "caps" : undefined}>
-      <p className="text-[15px] font-semibold">{title}</p>
-
-      <div className="mt-5 flex flex-wrap items-center gap-2.5">
+    <Card className="p-5 sm:p-6">
+      <div className="flex flex-wrap items-center gap-2.5">
         <Button>
           <Upload size={15} />
           Upload your first video
@@ -177,11 +175,10 @@ export function KitSheet({ tone }: { tone: Tone }) {
 
       <Row
         name="Buttons"
-        note="One orange button on a screen, for the main thing to do there. The rest are dark or outlined. The lettering is shown both ways so one can be picked."
+        note="One orange button on a screen, for the main thing to do there. The rest are dark or outlined. The lettering is capitals."
       >
-        <div className="grid gap-4 xl:grid-cols-2">
-          <ButtonSet title="A. Capitals" caps />
-          <ButtonSet title="B. Normal" caps={false} />
+        <div className="max-w-[640px]">
+          <ButtonSet />
         </div>
       </Row>
 

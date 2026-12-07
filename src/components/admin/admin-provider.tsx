@@ -1,6 +1,6 @@
 "use client";
 
-/* The admin's data, as the server read it for this page load, and the four
+/* The admin's data, as the server read it for this page load, and the
    things staff can change.
 
    The snapshot comes from src/lib/admin-data.ts through the admin layout.
@@ -24,6 +24,8 @@ import {
   adjustTokens as adjustTokensAction,
   refundJob as refundJobAction,
   retryJob as retryJobAction,
+  setFeedbackHidden as setFeedbackHiddenAction,
+  setFeedbackStatus as setFeedbackStatusAction,
   setSuspended as setSuspendedAction,
 } from "@/app/admin/actions";
 
@@ -40,6 +42,8 @@ type Ctx = AdminSnapshot & {
   setSuspended: (userId: string, suspended: boolean) => void;
   retryJob: (jobId: string) => void;
   refundToken: (jobId: string, note?: string) => void;
+  setFeedbackStatus: (postId: string, status: string) => void;
+  setFeedbackHidden: (postId: string, hidden: boolean) => void;
 
   paletteOpen: boolean;
   setPaletteOpen: (open: boolean) => void;
@@ -96,6 +100,15 @@ export function AdminProvider({
     [run]
   );
 
+  const setFeedbackStatus = useCallback(
+    (postId: string, status: string) => run(() => setFeedbackStatusAction(postId, status)),
+    [run]
+  );
+  const setFeedbackHidden = useCallback(
+    (postId: string, hidden: boolean) => run(() => setFeedbackHiddenAction(postId, hidden)),
+    [run]
+  );
+
   // Pages link by section ("/users?user=..."), and this puts the address's
   // prefix in front: none on the admin's own address, /admin on the main one.
   const href = useCallback(
@@ -119,10 +132,25 @@ export function AdminProvider({
       setSuspended,
       retryJob,
       refundToken,
+      setFeedbackStatus,
+      setFeedbackHidden,
       paletteOpen,
       setPaletteOpen,
     }),
-    [snapshot, base, href, customerSite, busy, adjustTokens, setSuspended, retryJob, refundToken, paletteOpen]
+    [
+      snapshot,
+      base,
+      href,
+      customerSite,
+      busy,
+      adjustTokens,
+      setSuspended,
+      retryJob,
+      refundToken,
+      setFeedbackStatus,
+      setFeedbackHidden,
+      paletteOpen,
+    ]
   );
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;

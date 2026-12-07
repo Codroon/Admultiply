@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
   // Where Stripe sends them back to. Taken from the request so a preview
   // build returns to itself rather than to production.
   const origin = request.nextUrl.origin;
-  const back = `${origin}/dashboard/billing`;
+  const back = `${origin}/dashboard/settings/subscription`;
 
   try {
     const price = await priceForPlan(api, plan);
