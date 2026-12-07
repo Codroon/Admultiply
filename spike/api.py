@@ -79,6 +79,7 @@ from starlette.concurrency import run_in_threadpool
 
 from config import setting
 from ffmpeg_tools import binary, probe, run as ffrun
+from monitor import Alerts, resend, watch
 from pipeline import Options, refine as pipeline_refine, run
 from plan import MAX_REFINES, REFINE_INTENTS
 from render import WATERMARK_IMAGE, RenderResult, make_preview
@@ -138,6 +139,12 @@ STALE_S = 150
 UPLOAD_STALE_S = 900
 MAX_ATTEMPTS = 3
 IDLE_POLL_S = 5
+# Watching, see monitor.py. Thresholds are settings so they can be tuned on
+# Railway without a deploy.
+MONITOR_EVERY_S = _env_int("MONITOR_EVERY_S", 300)
+ALERT_FAILURES_PER_HOUR = _env_int("ALERT_FAILURES_PER_HOUR", 3)
+ALERT_WAIT_MINUTES = _env_int("ALERT_WAIT_MINUTES", 15)
+ALERT_REPEAT_MINUTES = _env_int("ALERT_REPEAT_MINUTES", 60)
 # A re-cut still marked as running after this long is not running.
 REFINE_STALE_S = 600
 
@@ -831,23 +838,82 @@ def _readiness() -> dict[str, bool]:
 
 
 _READY: dict[str, bool] = {}
+_RUNNING = False
+
+
+def _measure() -> dict[str, bool]:
+    """Readiness again, for the parts that can change while the server runs.
+
+    /health used to report what was true at startup for as long as the server
+    lived, so a bucket or a database that stopped answering an hour later
+    still read as fine, in the admin as well. Once the server is taking
+    uploads its /health follows these numbers. One that never became ready
+    keeps saying so: its workers were never started, and an "ok" would hide
+    that.
+    """
+    fresh = dict(_READY)
+    fresh["database"] = bool(store and store.check())
+    fresh["storage"] = bool(storage and storage.check())
+    try:
+        test = JOBS_DIR / ".write-test"
+        test.write_text("ok", encoding="utf-8")
+        test.unlink()
+        fresh["disk"] = True
+    except OSError:
+        fresh["disk"] = False
+    if _RUNNING:
+        _READY.update(fresh)
+    return {**fresh, "running": _RUNNING}
+
+
+def _alerts() -> Alerts:
+    key = setting("RESEND_API_KEY")
+    to = [a.strip() for a in setting("ALERT_EMAIL").split(",") if a.strip()]
+    send = None
+    if key and to:
+        send = resend(key, to, setting("ALERT_FROM", "AdMultiply alerts <noreply@admultiply.io>"))
+        log.info("alerts are emailed to %s address(es)", len(to))
+    else:
+        log.info("alerts go to the log only; set RESEND_API_KEY and ALERT_EMAIL to email them")
+    return Alerts(
+        send,
+        repeat_s=ALERT_REPEAT_MINUTES * 60,
+        admin_url=setting("ADMIN_URL", "https://admultiply.io/admin"),
+        where=WORKER_ID,
+    )
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global _READY
+    global _READY, _RUNNING
     _READY = await run_in_threadpool(_readiness)
     if _MISSING:
         log.error("not configured, missing: %s", ", ".join(_MISSING))
     if all(_READY.values()):
         threading.Thread(target=_dispatch, daemon=True, name="dispatch").start()
         threading.Thread(target=_keep_alive, daemon=True, name="keep-alive").start()
+        _RUNNING = True
         log.info(
             "ready as %s: %s job(s) at once, %s re-cut(s) at once",
             WORKER_ID, MAX_CONCURRENT_JOBS, REFINE_CONCURRENCY,
         )
     else:
         log.error("not ready: %s", {k: v for k, v in _READY.items() if not v})
+    # Watches whether or not this server became ready: one that did not is
+    # the first thing worth telling someone about.
+    if store is not None:
+        threading.Thread(
+            target=watch,
+            args=(store, _measure, _alerts()),
+            kwargs={
+                "every_s": MONITOR_EVERY_S,
+                "stop": _stopping,
+                "failures_per_hour": ALERT_FAILURES_PER_HOUR,
+                "wait_minutes": ALERT_WAIT_MINUTES,
+            },
+            daemon=True,
+            name="monitor",
+        ).start()
     yield
     # Stopping, usually for a deploy. Hand back whatever is in progress so the
     # next server picks it up at once rather than after the heartbeat lapses.

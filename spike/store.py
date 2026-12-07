@@ -278,6 +278,39 @@ class SupabaseStore:
         total = (headers.get("Content-Range") or headers.get("content-range") or "").rpartition("/")[2]
         return int(total) if total.isdigit() else None
 
+    # ------------------------------------------------------------ watching
+
+    def failures_since(self, since: str) -> tuple[int, str] | None:
+        """How many jobs failed since then, and what the latest one said.
+        None when the database could not be asked."""
+        try:
+            data, headers = self._call(
+                "GET",
+                f"/rest/v1/jobs?status=eq.failed&finished_at=gte.{quote(since)}"
+                "&select=error:state->>error&order=finished_at.desc&limit=1",
+                headers={"Prefer": "count=exact"},
+                timeout=8,
+            )
+        except StoreError:
+            return None
+        rows = data or []
+        total = (headers.get("Content-Range") or headers.get("content-range") or "").rpartition("/")[2]
+        latest = str((rows[0].get("error") if rows else "") or "")
+        return (int(total) if total.isdigit() else len(rows)), latest
+
+    def oldest_waiting(self) -> str | None:
+        """When the job at the front of the line was created, or None if the
+        line is empty or the database could not be asked."""
+        try:
+            data, _ = self._call(
+                "GET",
+                "/rest/v1/jobs?status=eq.queued&select=created_at&order=created_at.asc&limit=1",
+                timeout=8,
+            )
+        except StoreError:
+            return None
+        return data[0]["created_at"] if data else None
+
     def check(self) -> bool:
         """True when the database has the tables this version needs."""
         try:
@@ -461,6 +494,22 @@ class LocalStore:
                 1 for j in self._jobs.values()
                 if j["status"] == "queued" and j["created_at"] < created_at
             )
+
+    def failures_since(self, since: str) -> tuple[int, str] | None:
+        with self._lock:
+            failed = sorted(
+                (j for j in self._jobs.values()
+                 if j["status"] == "failed" and (j.get("finished_at") or "") >= since),
+                key=lambda j: j.get("finished_at") or "",
+                reverse=True,
+            )
+        latest = str(failed[0]["state"].get("error") or "") if failed else ""
+        return len(failed), latest
+
+    def oldest_waiting(self) -> str | None:
+        with self._lock:
+            waiting = sorted(j["created_at"] for j in self._jobs.values() if j["status"] == "queued")
+        return waiting[0] if waiting else None
 
     def check(self) -> bool:
         return True

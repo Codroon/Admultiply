@@ -168,6 +168,14 @@ differs between a laptop and a server is an environment variable.
 | `REFINE_CONCURRENCY` | set by the image | re-cuts worked on at once |
 | `RENDER_WORKERS` | set by the image | cuts of one job rendered at once |
 | `FFMPEG_THREADS` | set by the image | threads per render; unset means FFmpeg chooses |
+| `RESEND_API_KEY` | no | a Resend key with sending access. With `ALERT_EMAIL`, problems are emailed; without, they are only logged |
+| `ALERT_EMAIL` | no | comma separated addresses that get the alerts |
+| `ALERT_FROM` | no | default `AdMultiply alerts <noreply@admultiply.io>`; must be on a domain verified in Resend |
+| `ADMIN_URL` | no | the link in each alert, default `https://admultiply.io/admin` |
+| `MONITOR_EVERY_S` | no | seconds between looks, default 300 |
+| `ALERT_FAILURES_PER_HOUR` | no | failed uploads in an hour that count as a problem, default 3 |
+| `ALERT_WAIT_MINUTES` | no | how long the front of the line may wait before it counts, default 15 |
+| `ALERT_REPEAT_MINUTES` | no | how often a problem that lasts is emailed again, default 60 |
 
 If a required one is missing the API starts, answers `/health` with 503 and
 the name of what is missing, and takes no jobs. Railway's health check then
@@ -175,6 +183,16 @@ marks the deploy as failed rather than calling it a success. Do not count on
 the previous deploy staying up, though: a service with a volume stops the old
 one before the new one starts. So set the variables before pushing the code
 that needs them.
+
+**Watching.** Every five minutes `monitor.py` measures again what `/health`
+reports (database, bucket, disk), counts failed uploads in the last hour, and
+checks how long the front of the line has waited. A problem is emailed when
+it starts, every hour while it lasts, and once when it clears; every email
+lists everything wrong at that moment. `/health` follows the same numbers
+while the server runs, so the admin's health panel is never more than five
+minutes behind. It cannot report its own server being down, so point an
+outside uptime check at `/health` as well. Tests: `python -m unittest
+test_monitor`.
 
 **Sizing.** The image defaults to three jobs at once, two cuts of a job at
 once, and 2 threads per render. Measured: FFmpeg left to choose its own thread
@@ -231,6 +249,8 @@ Two things the image depends on and would be easy to break:
 | `ffmpeg_tools.py` | Binary discovery, probing, letterbox detection |
 | `render.py` | Filter graph, ASS captions, fades, encode |
 | `net.py` | Dependency-free HTTP with retries |
+| `monitor.py` | Watches health, failures and the line; emails alerts through Resend |
+| `test_monitor.py` | Tests for `monitor.py`, no network needed |
 | `config.py` | Env loading and the fingerprint cache |
 
 ## Measured results
