@@ -14,54 +14,48 @@ export function UpgradeModal() {
   const entry = firstHdPlan();
 
   return (
-    <Modal open={upgradeOpen} onClose={closeUpgrade}>
-      <div className="flex flex-col items-center text-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-brand-600 text-white shadow-lg shadow-brand-500/30">
-          <Lock size={20} />
-        </span>
+    <Modal open={upgradeOpen} onClose={closeUpgrade} label="Unlock HD downloads">
+      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-black/[0.05] dark:bg-white/[0.08]">
+        <Lock size={16} />
+      </span>
 
-        <h2 className="mt-4 text-xl font-bold tracking-tight">
-          Unlock HD downloads
-        </h2>
-        <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-          You&apos;ve discovered a paid feature. Upgrading unlocks HD,
-          watermark-free downloads of{" "}
-          <span className="font-semibold text-[var(--color-ink)] dark:text-white">
-            everything you&apos;ve already generated
-          </span>{" "}
-          with no extra tokens and no re-rendering.
-        </p>
+      <h2 className="title mt-4">Unlock HD downloads</h2>
+      <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
+        You&apos;ve discovered a paid feature. Upgrading unlocks HD,
+        watermark-free downloads of{" "}
+        <span className="font-medium text-[var(--color-ink)] dark:text-white">
+          everything you&apos;ve already generated
+        </span>{" "}
+        with no extra tokens and no re-rendering.
+      </p>
 
-        <ul className="mt-5 w-full space-y-2 text-left">
-          {[
-            "HD 1080p, watermark-free exports",
-            "All current + future variations unlocked",
-            "More monthly tokens to multiply more ads",
-          ].map((f) => (
-            <li key={f} className="flex items-center gap-2.5 text-sm">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
-                <Check size={12} strokeWidth={3} />
-              </span>
-              {f}
-            </li>
-          ))}
-        </ul>
+      <ul className="mt-5 space-y-2.5 border-t border-black/[0.08] pt-5 dark:border-white/[0.08]">
+        {[
+          "HD 1080p, watermark-free exports",
+          "All current + future variations unlocked",
+          "More monthly tokens to multiply more ads",
+        ].map((f) => (
+          <li key={f} className="flex items-start gap-2.5 text-sm">
+            <Check size={15} strokeWidth={2.5} className="mt-0.5 shrink-0" />
+            {f}
+          </li>
+        ))}
+      </ul>
 
-        <div className="mt-6 flex w-full flex-col gap-2">
-          <Button
-            size="lg"
-            className="w-full"
-            onClick={() => {
-              closeUpgrade();
-              openPlans();
-            }}
-          >
-            {`See plans, from $${entry.price}/mo`}
-          </Button>
-          <Button variant="ghost" size="md" onClick={closeUpgrade}>
-            Keep low-res, watermarked videos
-          </Button>
-        </div>
+      <div className="mt-6 flex flex-col gap-2">
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={() => {
+            closeUpgrade();
+            openPlans();
+          }}
+        >
+          {`See plans, from $${entry.price}/mo`}
+        </Button>
+        <Button variant="ghost" size="md" onClick={closeUpgrade}>
+          Keep low-res, watermarked videos
+        </Button>
       </div>
     </Modal>
   );

@@ -2,21 +2,12 @@
 
 import Link from "next/link";
 import { ChevronRight, Film, Loader2 } from "lucide-react";
-import { Badge, type BadgeTone } from "@/components/ui/badge";
+import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import type { Job } from "./dashboard-provider";
+import { metaOf, statusOf } from "./job-status";
 
 const SHOWN = 4;
-
-const statusOf = (job: Job): { label: string; tone: BadgeTone; working: boolean } => {
-  if (job.stage === "ready") return { label: "Ready", tone: "success", working: false };
-  if (job.stage === "failed") return { label: "Failed", tone: "danger", working: false };
-  if (job.stage === "queued") return { label: "Queued", tone: "neutral", working: true };
-  return { label: "Processing", tone: "brand", working: true };
-};
-
-const when = (ms: number) =>
-  new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 /* The customer's latest uploads, under the upload box.
 
@@ -25,8 +16,8 @@ const when = (ms: number) =>
    made, which is this. Opening a row puts that upload where the box was,
    its three cuts if it is finished and its progress if it is still running,
    so Home is one place and not a way through to somewhere else. A failed
-   upload has nothing to open, so its row goes to the library, where the
-   reason is. */
+   upload has nothing to open here, so its row goes to that upload's page
+   in the library, where the reason is. */
 export function RecentUploads({
   jobs,
   openId,
@@ -77,9 +68,7 @@ export function RecentUploads({
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{job.fileName}</span>
                 <span className="mt-0.5 block truncate text-xs text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                  {when(job.createdAt)}
-                  {job.duration ? ` · ${job.duration}` : ""}
-                  {job.category ? ` · ${job.category}` : ""}
+                  {metaOf(job)}
                 </span>
               </span>
               <Badge tone={s.tone}>
@@ -96,7 +85,11 @@ export function RecentUploads({
             job.id === openId ? "bg-black/[0.03] dark:bg-white/[0.04]" : ""
           }`;
           return job.stage === "failed" ? (
-            <Link key={job.id} href="/dashboard/library" className={rowCls}>
+            <Link
+              key={job.id}
+              href={`/dashboard/library/${encodeURIComponent(job.id)}`}
+              className={rowCls}
+            >
               {inner}
             </Link>
           ) : (

@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from "react";
 import { getPlan, type PlanId } from "@/lib/plans";
+import { MAX_REFINES, REFINE_INTENTS } from "@/lib/refine";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/toast";
 
@@ -67,20 +68,10 @@ export type Variation = {
   refineError?: string | null;
 };
 
-/* Quick actions, rather than a bare text box. People don't know what to ask
-   for, and free text alone invites requests we can't meet ("add my logo").
-   These six map onto how the planner actually chooses moments. Keys must
-   match REFINE_INTENTS in spike/plan.py. */
-export const REFINE_INTENTS = [
-  { id: "different_opening", label: "Start somewhere else" },
-  { id: "shorter", label: "Make it shorter" },
-  { id: "longer", label: "Make it longer" },
-  { id: "more_product", label: "More of the product" },
-  { id: "different_ending", label: "Different ending" },
-  { id: "simpler", label: "Keep it simpler" },
-] as const;
-
-export const MAX_REFINES = 3;
+// The re-cut actions and their limit live in lib/refine, so a screen that
+// only draws them does not need this file. Still exported from here for the
+// code that already reads them from the dashboard's state.
+export { MAX_REFINES, REFINE_INTENTS };
 
 export type Job = {
   id: string;
@@ -1174,7 +1165,10 @@ export function DashboardProvider({
         hd: getPlan(state.plan).hd,
         live: LIVE,
         demo: !hasAccount,
-        syncing,
+        // Also true for the first moment in the browser, before the uploads
+        // kept on this device have been read. A page that looks an upload up
+        // by its address would otherwise say it does not exist.
+        syncing: syncing || !hydrated,
         refreshAccount,
         billing,
         startJob,

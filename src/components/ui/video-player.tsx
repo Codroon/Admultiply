@@ -80,6 +80,63 @@ export function VideoPlayer({
   );
 }
 
+/* A cut at thumbnail size.
+
+   Under about 120px wide there is no room for a control bar anyone could
+   use, so a small cut is a picture with a play mark on it, and pressing it
+   opens the cut in the large view, where the real controls are. */
+export function VideoThumb({
+  src,
+  poster,
+  watermarked = false,
+  title,
+  onPlay,
+  className = "",
+}: Pick<Props, "src" | "poster" | "watermarked" | "title" | "onPlay" | "className">) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={title ? `Play ${title}` : "Play"}
+        className={`group relative block overflow-hidden rounded-lg bg-zinc-950 ${className}`}
+      >
+        {poster ? (
+          /* A signed address on our own storage, different for every cut,
+             so there is nothing for the image optimiser to cache. */
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img src={poster} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <video
+            src={src}
+            muted
+            playsInline
+            preload="metadata"
+            className="h-full w-full object-cover"
+          />
+        )}
+        <span className="absolute inset-0 flex items-center justify-center bg-black/15 transition-colors group-hover:bg-black/30">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/90 shadow">
+            <Play size={11} className="ml-px fill-brand-500 text-brand-500" />
+          </span>
+        </span>
+      </button>
+
+      <Lightbox
+        open={open}
+        onClose={() => setOpen(false)}
+        src={src}
+        poster={poster}
+        watermarked={watermarked}
+        title={title}
+        onPlay={onPlay}
+      />
+    </>
+  );
+}
+
 /* The video plus its control bar. Used at card size and again, larger, inside
    the enlarged view. */
 function Surface({
