@@ -240,7 +240,7 @@ export function ProcessingCard({ job }: { job: Job }) {
 
 function Label({ children }: { children: React.ReactNode }) {
   return (
-    <p className="mb-2.5 text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
+    <p className="mb-2.5 text-[10px] font-mono font-medium uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
       {children}
     </p>
   );

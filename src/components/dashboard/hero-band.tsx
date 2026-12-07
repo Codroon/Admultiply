@@ -93,14 +93,14 @@ export function StatStrip() {
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {stats.map((s) => (
         <Card key={s.label} className="p-4">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
+          <p className="text-[10px] font-mono font-medium uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
             {s.label}
           </p>
           <p className="mt-1.5 text-2xl font-bold sm:text-3xl">{s.value}</p>
         </Card>
       ))}
       <Card className="flex flex-col justify-between p-4">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
+        <p className="text-[10px] font-mono font-medium uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
           Current plan
         </p>
         <p className="mt-1.5 text-lg font-bold">{getPlan(plan).name}</p>

@@ -175,7 +175,7 @@ function LibraryCut({
   const version = v.versions[v.active];
 
   return (
-    <div className="w-[62%] shrink-0 snap-start sm:w-auto">
+    <div className="w-[62%] shrink-0 snap-start transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1 sm:w-auto">
       <VideoPlayer
         src={v.src}
         poster={v.poster}
@@ -183,7 +183,7 @@ function LibraryCut({
         duration={v.duration}
         title={v.label || v.strategy}
         onPlay={onPlay}
-        className="aspect-[9/16]"
+        className="aspect-[9/16] shadow-[0_3px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_3px_30px_rgba(0,0,0,0.5)]"
       />
 
       <p className="mt-2 truncate text-xs font-semibold">
@@ -250,7 +250,7 @@ function JobAside({
 
   return (
     <aside className="shrink-0 lg:w-56">
-      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
+      <p className="text-[10px] font-mono font-medium uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
         From this upload
       </p>
       <dl className="mt-2 space-y-1.5 text-xs">

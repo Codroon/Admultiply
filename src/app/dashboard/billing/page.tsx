@@ -136,6 +136,15 @@ export default function BillingPage() {
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-bold">{current.name} plan</h2>
               <Badge tone="brand">${current.price}/mo</Badge>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] ring-1 ${
+                  billing.endsAtPeriodEnd
+                    ? "text-amber-600 ring-amber-500/30 dark:text-amber-400"
+                    : "text-emerald-600 ring-emerald-500/30 dark:text-emerald-400"
+                }`}
+              >
+                {billing.endsAtPeriodEnd ? "Ending" : "Active"}
+              </span>
             </div>
             <p className="mt-1 text-xs text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
               {used} of {current.tokens} tokens used this cycle
@@ -219,11 +228,16 @@ export default function BillingPage() {
        happens in Stripe's portal; without one the account is already there. */
     const viaPortal = !demo && p.price === 0 && billing.subscribed && !isCurrent;
     return (
-      <Card
-        className={`relative flex flex-col p-5 ${
-          p.highlighted ? "ring-2 ring-brand-500" : ""
-        }`}
-      >
+      <Card className="relative flex flex-col p-5">
+        {/* The highlight is its own layer. As a class on Card it lost to
+            Card's own dark ring and dark:shadow-none, so in the dark
+            workspace the most popular plan looked like every other one. */}
+        {p.highlighted && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-2xl shadow-[0_24px_60px_-24px_rgba(249,115,22,0.5)] ring-2 ring-inset ring-brand-500"
+          />
+        )}
         {p.badge && (
           <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-brand-500 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
             {p.badge}

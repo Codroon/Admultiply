@@ -84,9 +84,11 @@ function ShellInner({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-dvh bg-[var(--color-surface-muted)] dark:bg-[var(--color-surface-dark)]">
-      {/* Desktop sidebar, collapsible to an icon rail */}
+      {/* Desktop sidebar, collapsible to an icon rail. It floats inset from
+          the window edge as its own panel, so the page reads as content with
+          tools beside it rather than a frame around it. */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-[var(--color-border-subtle)] bg-white py-5 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:border-[var(--color-border-dark-subtle)] dark:bg-[var(--color-surface-dark-muted)] lg:flex ${
+        className={`fixed bottom-3 left-3 top-3 z-40 hidden flex-col rounded-2xl border border-black/[0.07] bg-white py-5 shadow-sm shadow-black/[0.03] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:border-white/[0.07] dark:bg-[var(--color-surface-dark-muted)] dark:shadow-none lg:flex ${
           collapsed ? "w-[76px] px-3" : "w-60 px-4"
         }`}
       >
@@ -132,11 +134,11 @@ function ShellInner({ children }: { children: ReactNode }) {
                   collapsed ? "justify-center px-0 py-2.5" : "gap-3 px-3 py-2.5"
                 } ${
                   active
-                    ? "bg-brand-500/10 text-brand-600 dark:text-brand-400"
+                    ? "bg-black/[0.05] text-[var(--color-ink)] dark:bg-white/[0.07] dark:text-white"
                     : "text-[var(--color-ink-muted)] hover:bg-black/[0.04] hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:bg-white/5 dark:hover:text-white"
                 }`}
               >
-                <item.icon size={18} strokeWidth={2} />
+                <item.icon size={18} strokeWidth={2} className={active ? "text-brand-500" : undefined} />
                 {!collapsed && item.label}
                 {collapsed && (
                   <span className="pointer-events-none absolute left-full z-50 ml-3 whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 dark:bg-white dark:text-zinc-900">
@@ -183,7 +185,7 @@ function ShellInner({ children }: { children: ReactNode }) {
       {/* Main column */}
       <div
         className={`flex min-w-0 flex-1 flex-col pb-20 pt-16 transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:pb-0 lg:pt-0 ${
-          collapsed ? "lg:ml-[76px]" : "lg:ml-60"
+          collapsed ? "lg:ml-[88px]" : "lg:ml-[252px]"
         }`}
       >
         {/* Desktop topbar, page context left, tokens right */}

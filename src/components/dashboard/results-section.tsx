@@ -249,7 +249,7 @@ function VersionPicker({ job, variation }: { job: Job; variation: Variation }) {
 
   return (
     <div className="mt-4">
-      <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
+      <p className="text-[10px] font-mono font-medium uppercase tracking-[0.08em] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
         Versions
       </p>
       <div className="mt-1.5 flex flex-wrap gap-1.5">

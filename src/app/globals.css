@@ -269,3 +269,13 @@
   outline-offset: 2px;
   border-radius: 999px;
 }
+
+/* The dashboard's dark workspace sits quieter than the marketing pages'
+   dark mode: cards and panels rise only just above the page and are drawn
+   by a hairline edge, not a grey fill, so the footage is the brightest thing
+   on screen. Scoped to the workspace wrapper, so nothing outside it moves. */
+.ws-dark {
+  --color-surface-dark-muted: #111111;
+  --color-surface-dark-card: #141414;
+  --color-border-dark-subtle: #232323;
+}
