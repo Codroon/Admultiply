@@ -23,7 +23,9 @@ import { firstHdPlan } from "@/lib/plans";
 
 const entry = firstHdPlan();
 
-const FAQS: { q: string; a: string }[] = [
+/* Shown in Billing and on the public pricing page. One answer names where
+   the plan is changed, which is "this page" only in Billing. */
+const faqs = (onSite: boolean): { q: string; a: string }[] => [
   {
     q: "Can I see a demo of the product?",
     a: "The Free plan is the demo. It gives you three tokens a month, which is three winning ads turned into nine micro-ads, with no card required. The only limits are that the videos are low-res and carry an AdMultiply watermark.",
@@ -46,7 +48,9 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "Can I cancel at any time?",
-    a: "Yes. You can upgrade, downgrade or cancel whenever you like from this page. There is no lock-in and no cancellation fee, and you keep access until the end of the period you have paid for.",
+    a: `Yes. You can upgrade, downgrade or cancel whenever you like from ${
+      onSite ? "Billing & Plan in your dashboard" : "this page"
+    }. There is no lock-in and no cancellation fee, and you keep access until the end of the period you have paid for.`,
   },
   {
     q: "How do I get rid of the watermark?",
@@ -54,14 +58,21 @@ const FAQS: { q: string; a: string }[] = [
   },
 ];
 
-export function PricingFaq() {
+export function PricingFaq({ onSite = false }: { onSite?: boolean }) {
   // First one open, so the section reads as something to use rather than a
   // row of closed doors.
   const [open, setOpen] = useState<number | null>(0);
+  const FAQS = faqs(onSite);
 
   return (
     <section>
-      <h2 className="mb-3 text-base font-bold">Pricing FAQ</h2>
+      <h2
+        className={
+          onSite ? "mb-6 text-center display-xs" : "mb-3 text-base font-bold"
+        }
+      >
+        Pricing FAQ
+      </h2>
 
       {/* overflow-hidden so a row's hover tint is clipped by the rounded corners. */}
       <Card className="overflow-hidden divide-y divide-[var(--color-border-subtle)] dark:divide-[var(--color-border-dark-subtle)]">

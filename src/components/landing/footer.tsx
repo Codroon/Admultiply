@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { ArrowUpRight } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { viewportOnce } from "@/lib/motion";
+import { LANDING } from "@/lib/site";
 
 /* The close of the page.
 
@@ -22,8 +23,9 @@ import { viewportOnce } from "@/lib/motion";
    `--wm` custom property because it is set in an inline style, which Tailwind
    variants cannot reach.
 
-   The links are grouped and honest. Everything under Product is a real anchor
-   on this page. Contact is a real mailto. Legal goes to the two real pages.
+   The links are grouped and honest. Everything under Product is a real place:
+   two sections of the landing page and the pricing page. Contact is a real
+   mailto. Legal goes to the two real pages.
 
    The wordmark at the bottom is the closing flourish, set in the display face
    at viewport scale and almost invisible. It gives the footer presence without
@@ -33,9 +35,9 @@ const GROUPS = [
   {
     title: "Product",
     links: [
-      { label: "How it works", href: "#how-it-works" },
-      { label: "Pricing", href: "#pricing" },
-      { label: "FAQ", href: "#faq" },
+      { label: "How it works", href: `${LANDING}#how-it-works` },
+      { label: "Pricing", href: "/pricing" },
+      { label: "FAQ", href: `${LANDING}#faq` },
     ],
   },
   {

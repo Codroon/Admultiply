@@ -4,11 +4,14 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { LANDING } from "@/lib/site";
 
+/* Pricing has its own page. The other two are sections of the landing page,
+   addressed in full so they still work from the pricing page. */
 const links = [
-  { href: "#how-it-works", label: "How It Works" },
-  { href: "#pricing", label: "Pricing" },
-  { href: "#faq", label: "FAQ" },
+  { href: `${LANDING}#how-it-works`, label: "How It Works" },
+  { href: "/pricing", label: "Pricing" },
+  { href: `${LANDING}#faq`, label: "FAQ" },
 ];
 
 /* A floating island, not a bar across the top.

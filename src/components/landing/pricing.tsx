@@ -6,6 +6,7 @@ import { Check, Minus } from "lucide-react";
 import { fadeUp, staggerContainer, viewportOnce } from "@/lib/motion";
 
 import { PLANS, type Plan } from "@/lib/plans";
+import { signupFor } from "@/lib/site";
 
 // Free + Plus share one card with a toggle (Notion-style)
 const freePlus: Plan[] = PLANS.filter((p) => p.id === "free" || p.id === "plus");
@@ -186,7 +187,7 @@ function PlanBody({
       </ul>
 
       <a
-        href="/signup"
+        href={signupFor(plan.price)}
         className={`mt-5 inline-flex w-full items-center justify-center rounded-full px-4 py-2.5 text-xs font-semibold transition-colors ${
           highlighted
             ? "bg-white text-brand-600 hover:bg-white/90"
