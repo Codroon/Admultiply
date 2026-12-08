@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { buttonClass } from "@/components/ui/button";
 import { LANDING } from "@/lib/site";
 
 /* Pricing has its own page. The other two are sections of the landing page,
@@ -27,7 +28,12 @@ const links = [
    It is visible at every scroll position rather than fading in, because an
    island that appears from nothing is a jump rather than a transition. What
    changes on scroll is the shadow: shallow at the top where there is nothing
-   underneath it, deeper once content is passing beneath. */
+   underneath it, deeper once content is passing beneath.
+
+   Its corners and its button are the dashboard's: a 16px corner around an
+   8px button set 8px in, so the two curves run parallel. It was a full pill
+   with a pill inside, which belonged to a different product from the one a
+   visitor lands in after signing up. */
 export function Nav() {
   const [scrolled, setScrolled] = useState(false);
 
@@ -46,10 +52,10 @@ export function Nav() {
       className="fixed inset-x-0 top-0 z-50 px-3 pt-3 sm:px-5 sm:pt-4"
     >
       {/* pr is tighter than pl on purpose: the right end finishes on a filled
-          pill, which carries its own visual padding, so matching the left
+          button, which carries its own visual padding, so matching the left
           would leave the button marooned in the middle of a gap. */}
       <div
-        className={`mx-auto flex h-14 max-w-[1120px] items-center justify-between rounded-full border border-black/[0.06] bg-[var(--color-surface)]/85 pl-4 pr-2 backdrop-blur-xl transition-shadow duration-300 dark:border-white/[0.08] dark:bg-[var(--color-surface-dark-muted)]/85 sm:pl-5 ${
+        className={`mx-auto flex h-14 max-w-[1120px] items-center justify-between rounded-2xl border border-black/[0.08] bg-white/85 pl-4 pr-2 backdrop-blur-xl transition-shadow duration-300 dark:border-white/[0.08] dark:bg-[var(--color-surface-dark-muted)]/85 sm:pl-5 ${
           scrolled
             ? "shadow-[0_10px_30px_-12px_rgba(21,18,16,0.3)] dark:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.9)]"
             : "shadow-[0_6px_20px_-14px_rgba(21,18,16,0.22)] dark:shadow-[0_6px_20px_-14px_rgba(0,0,0,0.7)]"
@@ -62,7 +68,7 @@ export function Nav() {
             <a
               key={link.href}
               href={link.href}
-              className="rounded-full px-3.5 py-1.5 text-sm font-medium text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:text-white"
+              className="rounded-lg px-3.5 py-1.5 text-sm font-medium text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:text-white"
             >
               {link.label}
             </a>
@@ -90,13 +96,16 @@ export function Nav() {
               us through a signup screen to find the way back in is rude. */}
           <a
             href="/login"
-            className="inline-flex items-center whitespace-nowrap rounded-full px-2 py-2 text-sm font-medium text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:text-white sm:px-3"
+            className="inline-flex items-center whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:text-white sm:px-3"
           >
             Log in
           </a>
+          {/* The dark button, not the orange one. This bar is on screen the
+              whole way down the page, and orange is kept for the one thing
+              each screen is asking for. */}
           <a
             href="/signup"
-            className="inline-flex h-10 items-center whitespace-nowrap rounded-full bg-brand-500 px-4 text-sm font-semibold text-white shadow-sm shadow-brand-500/30 transition-all hover:bg-brand-600 hover:shadow-md sm:px-5"
+            className={buttonClass({ variant: "dark", size: "md", className: "sm:px-5" })}
           >
             Get started
           </a>

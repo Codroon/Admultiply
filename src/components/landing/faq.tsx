@@ -1,12 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Plus } from "lucide-react";
+import { motion } from "framer-motion";
 import { viewportOnce } from "@/lib/motion";
+import { FaqList } from "./faq-list";
 
-// NOTE: draft FAQ copy, confirm/refine wording with client. The training-data
-// answer in particular should be reviewed alongside the Terms & Privacy policy.
+/* NOTE: draft FAQ copy, to be confirmed with the client.
+
+   One question that used to be here is left out on purpose: "Do you use my
+   content to train your AI?". Its draft answer said uploads may be used to
+   improve the product, and the Privacy Policy (section 5) says we do not
+   train our own models on customer video. A public page cannot say both.
+   Which one is true is the client's decision; when it is made, the question
+   goes back in with the answer that matches the policy. */
 const faqs = [
   {
     q: "How does AdMultiply work?",
@@ -28,83 +33,27 @@ const faqs = [
     q: "Can I cancel or change my plan anytime?",
     a: "Yes. You can upgrade, downgrade or cancel at any time from your billing settings, with no lock-in and no hidden fees.",
   },
-  {
-    q: "Do you use my content to train your AI?",
-    a: "We may use uploaded content to improve the quality of AdMultiply's outputs, always in line with our Terms and Privacy Policy. Enterprise customers can opt out of this entirely.",
-  },
 ];
 
 export function Faq() {
-  const [open, setOpen] = useState<number | null>(0);
-
   return (
-    <section id="faq" className="px-6 py-20 lg:px-12 lg:py-28">
-      <div className="mx-auto max-w-3xl">
+    <section id="faq" className="scroll-mt-24 px-4 py-20 sm:px-6 lg:py-28">
+      <div className="mx-auto max-w-[1240px]">
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={viewportOnce}
           transition={{ duration: 0.5 }}
-          className="text-center"
+          className="max-w-2xl"
         >
-          <h2 className="display-sm">
-            Frequently asked questions
-          </h2>
-          <p className="mt-4 text-sm text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)] sm:text-base">
+          <h2 className="headline">Frequently asked questions</h2>
+          <p className="mt-4 text-base text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)] sm:text-lg">
             Everything you need to know about repurposing ads with AdMultiply.
           </p>
         </motion.div>
 
-        <div className="mt-10 flex flex-col gap-3">
-          {faqs.map((faq, i) => {
-            const isOpen = open === i;
-            return (
-              <motion.div
-                key={faq.q}
-                initial={{ opacity: 0, y: 12 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={viewportOnce}
-                transition={{ duration: 0.4, delay: i * 0.05 }}
-                className="overflow-hidden rounded-2xl bg-[var(--color-surface-muted)] ring-1 ring-black/5 dark:bg-[var(--color-surface-dark-card)] dark:ring-white/5"
-              >
-                <button
-                  onClick={() => setOpen(isOpen ? null : i)}
-                  className="flex w-full items-center justify-between gap-4 p-5 text-left"
-                >
-                  <span className="text-sm font-semibold sm:text-base">
-                    {faq.q}
-                  </span>
-                  <motion.span
-                    animate={{ rotate: isOpen ? 45 : 0 }}
-                    transition={{ duration: 0.25 }}
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors ${
-                      isOpen
-                        ? "bg-brand-500 text-white"
-                        : "bg-brand-500/10 text-brand-500"
-                    }`}
-                  >
-                    <Plus size={16} strokeWidth={2.5} />
-                  </motion.span>
-                </button>
-
-                <AnimatePresence initial={false}>
-                  {isOpen && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: "auto", opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                      className="overflow-hidden"
-                    >
-                      <p className="px-5 pb-5 text-sm leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                        {faq.a}
-                      </p>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </motion.div>
-            );
-          })}
+        <div className="mt-10 sm:mt-14">
+          <FaqList items={faqs} />
         </div>
       </div>
     </section>

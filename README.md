@@ -12,8 +12,8 @@ AI video repurposing platform: upload **one winning video ad** (60–120s) and A
 
 | Area | State |
 |---|---|
-| **Waitlist funnel** (pre-launch homepage `/`) | Live. 3-step flow (email+company → 5-question survey → success), stores to Supabase `waitlist` table via `/api/waitlist`. Email captured on step 1 so survey abandonment never loses a lead. |
-| **Landing page** | Built and parked at `/preview` (noindex) until launch. Hero with animated 1→3 mockup, How It Works, pricing (6 plans), FAQ, testimonials. |
+| **Waitlist funnel** (archived at launch, 8 December 2026) | Off the site. `/waitlist` sends people to `/`, and `/api/waitlist` answers 410 unless `WAITLIST_OPEN=1` is set. The screens are kept in `src/components/waitlist/`. The addresses it collected stay in the Supabase `waitlist` table and show in the admin. |
+| **Landing page** (homepage `/`) | Live. Hero, How It Works (one pinned window that changes as you scroll, drawn with the real dashboard screens and the content of a real upload, see `src/components/landing/demo.ts`), pricing (6 plans), FAQ. The full pricing page with the plan comparison is at `/pricing`. |
 | **Auth pages** (`/login`, `/signup`) | UI complete (Notion-style, email-first). **Not wired to Supabase Auth yet.** |
 | **User dashboard** (`/dashboard`, noindex) | **Two modes, one contract.** With `NEXT_PUBLIC_PIPELINE_URL` set it uploads to the real pipeline API — live stage stepper, slots named as planning finishes, clips revealed as each render lands, captions toggle gated to paid plans. Without it, a simulated demo so the deployed site works with no backend. Workspace (greeting hero, showcase marquee, upload with real file metadata), simulated pipeline (4-stage stepper with live narration, progressive 3-slot reveal), results (watermark preview vs tier-gated HD downloads → contextual upgrade modal), library grouped by source ad, billing (6-plan grid + usage meter), settings (incl. demo-only plan switcher). |
 | **AI pipeline** (`spike/`) | **Validated on four real client ads.** Upload → TwelveLabs (what's seen) + Whisper (what's said) → two-pass planner (understand the ad, then compose one storyline per angle from its moments) → FFmpeg. Three distinct 12–22s vertical cuts in ~40s, ~$0.07 per video with visual analysis, under a cent without. Distinctness guardrails enforced in code. `spike/api.py` is the production API in miniature; `spike/README.md` is the handover doc. |
@@ -58,18 +58,19 @@ SUPABASE_URL=<project url>
 SUPABASE_SERVICE_ROLE_KEY=<service role key>   # server-only, never exposed client-side
 ```
 
-Without these, waitlist submissions are accepted in dev but not stored (see `src/app/api/waitlist/route.ts`).
+The waitlist is closed, so nothing is stored through `/api/waitlist` unless `WAITLIST_OPEN=1` is also set (see `src/app/api/waitlist/route.ts`).
 
 ## Routes
 
 | Route | Purpose |
 |---|---|
-| `/` | Waitlist funnel (pre-launch homepage) |
-| `/preview` | Full landing page, noindex, for internal/client review |
+| `/` | Landing page |
+| `/pricing` | Pricing page: six plans, plan comparison, pricing FAQ |
+| `/preview`, `/waitlist` | Old addresses, both redirect to `/` (see `next.config.ts`) |
 | `/dashboard` (+ `/library`, `/billing`, `/settings`) | Customer dashboard demo, noindex, mocked data |
 | `/admin` (+ `/users`, `/jobs`, `/ai-usage`, `/billing`, `/waitlist`) | Admin panel demo, noindex, mocked data |
 | `/login`, `/signup` | Auth UI (not yet functional) |
-| `/api/waitlist` | POST (capture) / PATCH (survey enrichment) → Supabase |
+| `/api/waitlist` | Closed at launch. Answers 410 unless `WAITLIST_OPEN=1` is set, then POST (capture) and PATCH (survey) write to Supabase |
 
 ## Workflow
 

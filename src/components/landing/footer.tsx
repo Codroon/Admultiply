@@ -8,28 +8,17 @@ import { LANDING } from "@/lib/site";
 
 /* The close of the page.
 
-   What was here was a brand paragraph on the left, four links in a column on
-   the right, and a copyright line: the default footer every site has had since
-   about 2015, and it sat under a page that had just been rebuilt around big
-   display type and real product screenshots. It undid the last impression the
-   page made.
+   A white card holding everything there is to read, floating over warm light
+   that rises from the floor, with the wordmark at viewport scale underneath
+   it. The card is the dashboard's card, so the last thing on the page is
+   made of the same material as the product behind the sign up button.
 
-   Three decisions.
+   The links are grouped and honest. Everything under Product is a real
+   place: two sections of the landing page and the pricing page. Contact is a
+   real mailto. Legal goes to the two real pages.
 
-   It follows the theme, matching the hero so the page opens and closes on the
-   same surface. Both were near-black in either theme at first, as art
-   direction; the client's call is that light mode should be light, so every
-   part of this carries both appearances. The wordmark's fill goes through a
-   `--wm` custom property because it is set in an inline style, which Tailwind
-   variants cannot reach.
-
-   The links are grouped and honest. Everything under Product is a real place:
-   two sections of the landing page and the pricing page. Contact is a real
-   mailto. Legal goes to the two real pages.
-
-   The wordmark at the bottom is the closing flourish, set in the display face
-   at viewport scale and almost invisible. It gives the footer presence without
-   adding another thing to read. */
+   The wordmark's fill goes through a `--wm` custom property because it is
+   set in an inline style, which Tailwind variants cannot reach. */
 
 const GROUPS = [
   {
@@ -57,11 +46,14 @@ const GROUPS = [
 ];
 
 export function Footer() {
+  const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
+
   return (
-    <footer className="relative isolate overflow-hidden bg-[var(--color-surface-muted)] px-6 pt-16 transition-colors dark:bg-[#09090B] lg:px-12 lg:pt-20">
-      {/* The same warm light the hero sits in, coming back up from the floor */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-72">
-        <div className="absolute left-1/2 top-1/3 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-brand-500/15 blur-[120px] sm:w-[56rem]" />
+    <footer className="relative isolate overflow-hidden px-4 pt-10 sm:px-6 sm:pt-16">
+      {/* Light coming up from the floor, under the card and behind the name */}
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[34rem]">
+        <div className="absolute bottom-[-14rem] left-1/2 h-[30rem] w-[44rem] -translate-x-1/2 rounded-[50%] bg-brand-400/40 blur-[120px] dark:bg-brand-500/30 sm:w-[80rem]" />
+        <div className="absolute bottom-[-10rem] left-[15%] hidden h-72 w-[28rem] rounded-[50%] bg-rose-300/30 blur-[120px] dark:bg-rose-500/10 sm:block" />
       </div>
 
       <motion.div
@@ -69,24 +61,25 @@ export function Footer() {
         whileInView={{ opacity: 1, y: 0 }}
         viewport={viewportOnce}
         transition={{ duration: 0.5 }}
-        className="mx-auto max-w-7xl"
+        className="mx-auto max-w-[1240px] rounded-[20px] bg-white px-6 pb-6 pt-9 ring-1 ring-black/[0.08] dark:bg-[var(--color-surface-dark-card)] dark:ring-white/[0.08] sm:rounded-[28px] sm:px-12 sm:pb-8 sm:pt-12"
       >
-        <div className="flex flex-col gap-10 sm:flex-row sm:justify-between">
+        <div className="flex flex-col gap-10 md:flex-row md:justify-between">
           <div className="max-w-sm">
             <div className="flex items-center gap-2">
-              <LogoMark size={26} />
-              <span className="text-base font-bold tracking-tight text-[var(--color-ink)] dark:text-white">
-                AdMultiply
-              </span>
+              <LogoMark size={28} />
+              <span className="text-lg font-bold tracking-tight">AdMultiply</span>
             </div>
-            <p className="mt-3 text-sm leading-relaxed text-[var(--color-ink-muted)] dark:text-white/50">
+            <p className={`label-caps mt-5 ${muted}`}>
+              Your AI-Powered Creative Performance Partner
+            </p>
+            <p className={`mt-3 text-sm leading-relaxed ${muted}`}>
               Turn high-performing ads into fresh, ready-to-test micro
               variations in seconds. Spend less time creating from scratch and
               more time testing, optimising and scaling what works.
             </p>
             <a
               href="/signup"
-              className="group mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--color-ink)] transition-colors hover:text-brand-600 dark:text-white dark:hover:text-brand-400"
+              className="group mt-5 inline-flex items-center gap-1.5 text-sm font-semibold transition-colors hover:text-brand-600 dark:hover:text-brand-400"
             >
               Get started
               <ArrowUpRight
@@ -96,17 +89,15 @@ export function Footer() {
             </a>
           </div>
 
-          <div className="grid grid-cols-3 gap-8 sm:gap-14">
+          <div className="grid grid-cols-3 gap-6 sm:gap-16">
             {GROUPS.map((group) => (
-              <nav key={group.title} className="flex flex-col gap-3">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)] opacity-70 dark:text-white/35 dark:opacity-100">
-                  {group.title}
-                </span>
+              <nav key={group.title} aria-label={group.title} className="flex flex-col gap-3">
+                <span className="text-sm font-medium">{group.title}</span>
                 {group.links.map((link) => (
                   <a
                     key={link.label}
                     href={link.href}
-                    className="text-sm font-medium text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] dark:text-white/65 dark:hover:text-white"
+                    className={`text-sm transition-colors hover:text-[var(--color-ink)] dark:hover:text-white ${muted}`}
                   >
                     {link.label}
                   </a>
@@ -116,20 +107,19 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 flex flex-col items-start justify-between gap-2 border-t border-black/10 pt-6 text-xs text-[var(--color-ink-muted)] opacity-80 dark:border-white/10 dark:text-white/35 dark:opacity-100 sm:flex-row sm:items-center">
+        <div
+          className={`mt-12 flex flex-col items-start justify-between gap-2 border-t border-black/[0.08] pt-6 text-[13px] dark:border-white/[0.08] sm:flex-row sm:items-center ${muted}`}
+        >
           <span>© {new Date().getFullYear()} AdMultiply. All rights reserved.</span>
           <span>Cuts sized for TikTok, Reels and Shorts.</span>
         </div>
       </motion.div>
 
       {/* The wordmark, clipped by the bottom of the page */}
-      <div
-        aria-hidden
-        className="pointer-events-none mt-8 select-none overflow-hidden"
-      >
+      <div aria-hidden className="pointer-events-none mt-6 select-none overflow-hidden sm:mt-10">
         <svg
-          viewBox="0 0 1200 272"
-          className="w-full [--wm:rgba(10,10,10,0.055)] dark:[--wm:rgba(255,255,255,0.05)]"
+          viewBox="0 0 1200 250"
+          className="w-full [--wm:rgba(10,10,10,0.07)] dark:[--wm:rgba(255,255,255,0.07)]"
           role="presentation"
         >
           <text
@@ -140,7 +130,7 @@ export function Footer() {
             lengthAdjust="spacing"
             style={{
               fontFamily: "var(--font-display)",
-              fontWeight: 800,
+              fontWeight: 600,
               fontSize: 248,
               fill: "var(--wm)",
             }}

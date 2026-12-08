@@ -43,6 +43,8 @@ export type ResultsProps = {
   onUpgrade: () => void;
   onRefine?: (variationId: string, intent: string, note: string) => void;
   onVersion?: (variationId: string, n: number) => void;
+  /** The cut it opens on, counted from 0. Left out, the first. */
+  pick?: number;
 };
 
 const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
@@ -51,7 +53,7 @@ const edge = "border-black/[0.08] dark:border-white/[0.08]";
 export function ResultsView(props: ResultsProps) {
   // Keyed on the job so a newly finished one remounts with its first cut
   // selected, and no effect has to reset the choice after render.
-  return <Inner key={props.job.id} {...props} />;
+  return <Inner key={`${props.job.id}:${props.pick ?? 0}`} {...props} />;
 }
 
 function Inner({
@@ -65,8 +67,9 @@ function Inner({
   onUpgrade,
   onRefine,
   onVersion,
+  pick = 0,
 }: ResultsProps) {
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(pick);
 
   const active = job.variations[Math.min(selected, job.variations.length - 1)];
   if (!active) return null;

@@ -29,7 +29,20 @@ function getSupabase() {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+/* The waitlist closed when the product launched, on 8 December 2026. The
+   form is no longer on the site, so nothing of ours calls this, and an
+   address that still takes writes from anyone is only a way to fill the
+   admin's list with rubbish. Both methods answer "gone" unless the waitlist
+   is opened again, which is one environment variable: WAITLIST_OPEN=1.
+   The addresses already collected are untouched and still show in the admin. */
+const OPEN = process.env.WAITLIST_OPEN === "1";
+
+const closed = () =>
+  NextResponse.json({ ok: false, error: "The waitlist has closed." }, { status: 410 });
+
 export async function POST(req: NextRequest) {
+  if (!OPEN) return closed();
+
   const body = await req.json().catch(() => null);
   const email = String(body?.email ?? "").trim().toLowerCase();
   const company = String(body?.company ?? "").trim();
@@ -81,6 +94,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  if (!OPEN) return closed();
+
   const body = await req.json().catch(() => null);
   const email = String(body?.email ?? "").trim().toLowerCase();
   if (!EMAIL_RE.test(email)) {

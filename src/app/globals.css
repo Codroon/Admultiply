@@ -155,6 +155,21 @@
 .reveal-line {
   display: block;
   overflow: hidden;
+  /* Room under the line for the tails of y, g and p, which the mask would
+     otherwise cut at tight line heights. Taken back so the lines keep their
+     spacing. */
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+}
+
+/* How It Works on a wide screen. The wrapper keeps the height of the pinned
+   version from the first paint, before the page has swapped the swiped
+   version for it, so nothing below it moves (see how-it-works.tsx, where
+   --track is set and the same question is asked as PIN). */
+@media (min-width: 1280px) and (min-height: 680px) and (prefers-reduced-motion: no-preference) {
+  .hiw-hold {
+    min-height: var(--track);
+  }
 }
 
 .reveal-line > span {
@@ -315,6 +330,15 @@
   --color-border-dark-subtle: #232323;
 }
 
+/* The dashboard as it is shown on the landing page. It follows the site's
+   own light and dark, and in dark it takes the workspace's quieter values so
+   the picture matches the product. */
+.demo-window {
+  --color-surface-dark-muted: #111111;
+  --color-surface-dark-card: #141414;
+  --color-border-dark-subtle: #232323;
+}
+
 /* Scrollbars, form controls and autofill follow the workspace too. */
 .ws-dark {
   color-scheme: dark;
@@ -344,6 +368,18 @@ body:has(.ws-system) {
   }
 }
 
+/* The public pages stand on the same off-white page as the dashboard, so a
+   white card reads as a card on both. The body takes the colour too, or an
+   iPhone shows a white band when the page is pulled past its end. */
+.site,
+body:has(.site) {
+  background-color: var(--color-canvas);
+}
+.dark .site,
+.dark body:has(.site) {
+  background-color: var(--color-canvas-dark);
+}
+
 /* The kit's type.
 
    The older `.display` classes are heavy on purpose and stay with the pages
@@ -356,6 +392,24 @@ body:has(.ws-system) {
   letter-spacing: -0.03em;
   line-height: 1.05;
   font-size: clamp(2rem, 4.6vw, 3.25rem);
+}
+
+/* The landing page's opening line. The same light voice as `.headline`,
+   at the size a first screen is read from across a room. Three short lines
+   at this size, so the floor is set by the longest of them on a phone. */
+.hero-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.032em;
+  line-height: 1.03;
+  font-size: clamp(2.375rem, 5.6vw, 5rem);
+}
+
+/* The same line one step down, for a headline that shares its row with a
+   paragraph. A class of its own and not a text size utility, because these
+   classes are unlayered and a utility would lose to them. */
+.hero-title-sm {
+  font-size: clamp(2.375rem, 4.6vw, 4.25rem);
 }
 
 .title {

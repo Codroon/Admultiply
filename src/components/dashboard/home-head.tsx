@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { FlowRail } from "./flow-rail";
+import { HomeHeadView } from "./home-head-view";
 import { useDashboard } from "./dashboard-provider";
 
 /* The hour is the browser's, so the server cannot know it. It renders the
@@ -26,18 +27,8 @@ export function HomeHead() {
   const started = jobs.length > 0;
 
   return (
-    <header className="flex flex-col items-center pt-2 text-center sm:pt-6">
-      <h1 className="headline">
-        {greeting}, <span className="text-brand-500">{userName}</span>
-      </h1>
-      <p className="mt-3 max-w-lg text-[15px] text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-        {started
-          ? "Your winning creatives are multiplying."
-          : "Turn one winning ad into three repurposed micro ads"}
-      </p>
-      <div className="mt-6 max-w-full overflow-x-auto pb-1">
-        <FlowRail />
-      </div>
-    </header>
+    <HomeHeadView greeting={greeting} userName={userName} started={started}>
+      <FlowRail />
+    </HomeHeadView>
   );
 }

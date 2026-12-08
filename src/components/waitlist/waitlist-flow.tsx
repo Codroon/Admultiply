@@ -9,6 +9,15 @@ import { StepCapture } from "./step-capture";
 import { StepSurvey, type SurveyAnswers } from "./step-survey";
 import { StepSuccess } from "./step-success";
 
+/* ARCHIVED at launch, 8 December 2026.
+
+   This was the homepage before the product opened: an email and company, a
+   five question survey, a thank you. It is not on any page now. The homepage
+   is the landing page and /waitlist sends people there. It is kept, with its
+   three steps beside it, in case a waitlist is wanted again (a new feature,
+   a new market): put <WaitlistFlow /> on a page and set WAITLIST_OPEN=1 so
+   the API it posts to accepts entries again. */
+
 type Step = "capture" | "survey" | "success";
 
 export function WaitlistFlow() {

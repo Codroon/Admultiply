@@ -47,16 +47,19 @@ export function ProcessingView({
   job,
   hd,
   onPlay,
+  tall = false,
 }: {
   job: Job;
   /** Whether finished cuts play clean or with the watermark over them. */
   hd: boolean;
   onPlay?: () => void;
+  /** The source is known to be upright before its video has loaded. */
+  tall?: boolean;
 }) {
   /* Source ads arrive in any shape. Forcing a portrait ad into a 16:9 frame
      buries it in pillarbox, so the frame follows the footage, read off the
      element itself, since this is the only place that cares. */
-  const [portrait, setPortrait] = useState(false);
+  const [portrait, setPortrait] = useState(tall);
   const at = order.indexOf(job.stage);
   // Loglines arrive with the plan; before that the slots are genuinely unknown.
   const planned = job.variations.some((v) => v.blurb);

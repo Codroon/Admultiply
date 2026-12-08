@@ -110,7 +110,7 @@ export function VideoThumb({
           <img src={poster} alt="" className="h-full w-full object-cover" />
         ) : (
           <video
-            src={src}
+            src={src || undefined}
             muted
             playsInline
             preload="metadata"
@@ -193,7 +193,7 @@ function Surface({
     >
       <video
         ref={ref}
-        src={src}
+        src={src || undefined}
         poster={poster}
         playsInline
         loop

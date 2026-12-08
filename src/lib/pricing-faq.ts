@@ -1,9 +1,3 @@
-"use client";
-
-import { useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown } from "lucide-react";
-import { Card } from "@/components/ui/card";
 import { firstHdPlan } from "@/lib/plans";
 
 /* Pricing FAQ, at the client's request, for people reading the plan grid and
@@ -25,7 +19,7 @@ const entry = firstHdPlan();
 
 /* Shown in Billing and on the public pricing page. One answer names where
    the plan is changed, which is "this page" only in Billing. */
-const faqs = (onSite: boolean): { q: string; a: string }[] => [
+export const pricingFaqs = (onSite: boolean): { q: string; a: string }[] => [
   {
     q: "Can I see a demo of the product?",
     a: "The Free plan is the demo. It gives you three tokens a month, which is three winning ads turned into nine micro-ads, with no card required. The only limits are that the videos are low-res and carry an AdMultiply watermark.",
@@ -57,68 +51,3 @@ const faqs = (onSite: boolean): { q: string; a: string }[] => [
     a: `Move to ${entry.name} or above. It is $${entry.price} a month, and it also switches your videos from low-res to hi-res.`,
   },
 ];
-
-export function PricingFaq({ onSite = false }: { onSite?: boolean }) {
-  // First one open, so the section reads as something to use rather than a
-  // row of closed doors.
-  const [open, setOpen] = useState<number | null>(0);
-  const FAQS = faqs(onSite);
-
-  return (
-    <section>
-      <h2
-        className={
-          onSite ? "mb-6 text-center display-xs" : "mb-3 text-base font-bold"
-        }
-      >
-        Pricing FAQ
-      </h2>
-
-      {/* overflow-hidden so a row's hover tint is clipped by the rounded corners. */}
-      <Card className="overflow-hidden divide-y divide-[var(--color-border-subtle)] dark:divide-[var(--color-border-dark-subtle)]">
-        {FAQS.map((faq, i) => {
-          const isOpen = open === i;
-          return (
-            <div key={faq.q}>
-              <button
-                type="button"
-                onClick={() => setOpen(isOpen ? null : i)}
-                aria-expanded={isOpen}
-                className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
-              >
-                <span className="text-sm font-semibold">{faq.q}</span>
-                <motion.span
-                  animate={{ rotate: isOpen ? 180 : 0 }}
-                  transition={{ duration: 0.25 }}
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
-                    isOpen
-                      ? "bg-brand-500 text-white"
-                      : "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]"
-                  }`}
-                >
-                  <ChevronDown size={15} strokeWidth={2.5} />
-                </motion.span>
-              </button>
-
-              <AnimatePresence initial={false}>
-                {isOpen && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: "auto", opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                    className="overflow-hidden"
-                  >
-                    <p className="px-5 pb-4 text-sm leading-relaxed text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-                      {faq.a}
-                    </p>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          );
-        })}
-      </Card>
-    </section>
-  );
-}
