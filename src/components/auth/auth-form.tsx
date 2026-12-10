@@ -285,8 +285,8 @@ export function AuthForm({
       </h1>
       <p className="mt-2 text-sm text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
         {isSignup
-          ? "Three tokens on the house. One upload becomes three micro-ads."
-          : "Log in to pick up where you left off."}
+          ? "One winning ad. Three fresh creatives. Get started with three free tokens."
+          : "Log in to refresh your winning ads."}
       </p>
 
       {!configured && (
@@ -390,9 +390,13 @@ export function AuthForm({
           }}
           className="mt-3 w-full text-center text-xs font-medium text-[var(--color-ink-muted)] underline underline-offset-2 transition-colors hover:text-[var(--color-ink)] dark:text-[var(--color-ink-dark-muted)] dark:hover:text-white"
         >
+          {/* Someone signing up has no password yet, so they are offered one
+              to create. Someone logging in already has theirs. */}
           {method === "password"
             ? "Email me a code instead, no password needed"
-            : "Use a password instead"}
+            : isSignup
+              ? "Or create a password instead"
+              : "Use a password instead"}
         </button>
       </form>
 

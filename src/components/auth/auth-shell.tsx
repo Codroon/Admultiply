@@ -71,9 +71,8 @@ export function AuthShell({ children }: { children: ReactNode }) {
               <span className="text-brand-500">already works.</span>
             </h2>
             <p className="mt-4 max-w-sm text-sm leading-relaxed text-[var(--color-ink-muted)] dark:text-white/55">
-              Upload one ad that is already converting. Get three vertical cuts
-              built from its strongest moments, ready for TikTok, Reels and
-              Shorts.
+              Upload one winning ad. Get three repurposed creatives. Keep what
+              converts working harder across TikTok, Reels and Shorts.
             </p>
           </div>
 

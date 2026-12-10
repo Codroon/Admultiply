@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -61,7 +62,19 @@ export function Nav() {
             : "shadow-[0_6px_20px_-14px_rgba(21,18,16,0.22)] dark:shadow-[0_6px_20px_-14px_rgba(0,0,0,0.7)]"
         }`}
       >
-        <Logo size={28} />
+        {/* The logo is the way home from every page this bar is on. On the
+            homepage itself a link to where you already are does nothing, so
+            there it takes you back to the top. */}
+        <Link
+          href={LANDING}
+          aria-label="AdMultiply home"
+          className="rounded-lg"
+          onClick={() => {
+            if (window.location.pathname === LANDING) window.scrollTo({ top: 0 });
+          }}
+        >
+          <Logo size={28} />
+        </Link>
 
         <nav className="hidden items-center gap-1 md:flex">
           {links.map((link) => (
