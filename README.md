@@ -66,6 +66,7 @@ The waitlist is closed, so nothing is stored through `/api/waitlist` unless `WAI
 |---|---|
 | `/` | Landing page |
 | `/pricing` | Pricing page: six plans, plan comparison, pricing FAQ |
+| `/terms`, `/privacy`, `/refund-policy` | Legal pages, one shared layout (`src/components/legal`). Names and contact details come from `src/lib/company.ts` |
 | `/preview`, `/waitlist` | Old addresses, both redirect to `/` (see `next.config.ts`) |
 | `/dashboard` (+ `/library`, `/billing`, `/settings`) | Customer dashboard demo, noindex, mocked data |
 | `/admin` (+ `/users`, `/jobs`, `/ai-usage`, `/billing`, `/waitlist`) | Admin panel demo, noindex, mocked data |

@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { ArrowUpRight } from "lucide-react";
 import { LogoMark } from "@/components/logo";
+import { COMPANY, LEGAL_PAGES } from "@/lib/company";
 import { viewportOnce } from "@/lib/motion";
 import { LANDING } from "@/lib/site";
 
@@ -15,7 +16,8 @@ import { LANDING } from "@/lib/site";
 
    The links are grouped and honest. Everything under Product is a real
    place: two sections of the landing page and the pricing page. Contact is a
-   real mailto. Legal goes to the two real pages.
+   real mailto. Legal lists the three documents by their full names, which is
+   what a payment provider's reviewer looks for when checking the site.
 
    The wordmark's fill goes through a `--wm` custom property because it is
    set in an inline style, which Tailwind variants cannot reach. */
@@ -34,16 +36,20 @@ const GROUPS = [
     /* .io, not .com. This pointed at admultiply.com for months, a domain
        that is not ours, so every message sent from here went to a stranger
        or nowhere. */
-    links: [{ label: "Contact", href: "mailto:hello@admultiply.io" }],
+    links: [{ label: "Contact", href: `mailto:${COMPANY.hello}` }],
   },
   {
     title: "Legal",
-    links: [
-      { label: "Terms", href: "/terms" },
-      { label: "Privacy", href: "/privacy" },
-    ],
+    links: LEGAL_PAGES.map(({ label, href }) => ({ label, href })),
   },
 ];
+
+/* The registered details of the business, once lib/company.ts has them. */
+const REGISTERED = [
+  COMPANY.legalName,
+  COMPANY.companyNumber && `Company number ${COMPANY.companyNumber}`,
+  COMPANY.registeredOffice && `Registered office: ${COMPANY.registeredOffice}`,
+].filter(Boolean);
 
 export function Footer() {
   const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
@@ -63,7 +69,7 @@ export function Footer() {
         transition={{ duration: 0.5 }}
         className="mx-auto max-w-[1240px] rounded-[20px] bg-white px-6 pb-6 pt-9 ring-1 ring-black/[0.08] dark:bg-[var(--color-surface-dark-card)] dark:ring-white/[0.08] sm:rounded-[28px] sm:px-12 sm:pb-8 sm:pt-12"
       >
-        <div className="flex flex-col gap-10 md:flex-row md:justify-between">
+        <div className="flex flex-col gap-10 lg:flex-row lg:justify-between">
           <div className="max-w-sm">
             <div className="flex items-center gap-2">
               <LogoMark size={28} />
@@ -89,9 +95,17 @@ export function Footer() {
             </a>
           </div>
 
-          <div className="grid grid-cols-3 gap-6 sm:gap-16">
+          {/* The document names are long. On a phone Legal takes a row of its
+              own so each name stays on one line. From there up each column is as
+              wide as what it holds, and the links only sit beside the
+              description once there is room for both. */}
+          <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-[auto_auto_auto] sm:gap-16 lg:shrink-0">
             {GROUPS.map((group) => (
-              <nav key={group.title} aria-label={group.title} className="flex flex-col gap-3">
+              <nav
+                key={group.title}
+                aria-label={group.title}
+                className={`flex flex-col gap-3 ${group.title === "Legal" ? "col-span-2 sm:col-span-1" : ""}`}
+              >
                 <span className="text-sm font-medium">{group.title}</span>
                 {group.links.map((link) => (
                   <a
@@ -113,6 +127,9 @@ export function Footer() {
           <span>© {new Date().getFullYear()} AdMultiply. All rights reserved.</span>
           <span>Cuts sized for TikTok, Reels and Shorts.</span>
         </div>
+        {REGISTERED.length > 0 && (
+          <p className={`mt-3 text-[13px] leading-relaxed ${muted}`}>{REGISTERED.join(" · ")}</p>
+        )}
       </motion.div>
 
       {/* The wordmark, clipped by the bottom of the page */}

@@ -511,3 +511,57 @@ body:has(.site) {
     animation: box-call 2.2s step-end 1 forwards;
   }
 }
+
+/* Legal pages (components/legal). The words of a section and of the intro:
+   paragraphs at a reading measure, the term being defined in ink, and links
+   underlined in the colour of the text so a page of them does not turn
+   orange. Plain classes because the text is written as ordinary paragraphs
+   and links, with nothing on them to hang a utility from. */
+.legal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  font-size: 1rem;
+  line-height: 1.72;
+  color: var(--color-ink-muted);
+}
+
+.legal-body strong {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.legal-body a,
+.legal-intro a {
+  font-weight: 500;
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-color: rgba(10, 10, 10, 0.28);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 160ms ease;
+}
+
+.legal-body a:hover,
+.legal-intro a:hover {
+  text-decoration-color: var(--color-brand-500);
+}
+
+.dark .legal-body {
+  color: var(--color-ink-dark-muted);
+}
+
+.dark .legal-body strong,
+.dark .legal-body a,
+.dark .legal-intro a {
+  color: var(--color-ink-dark);
+}
+
+.dark .legal-body a,
+.dark .legal-intro a {
+  text-decoration-color: rgba(255, 255, 255, 0.32);
+}
+
+.dark .legal-body a:hover,
+.dark .legal-intro a:hover {
+  text-decoration-color: var(--color-brand-500);
+}
