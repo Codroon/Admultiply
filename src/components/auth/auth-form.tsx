@@ -618,11 +618,11 @@ function friendly(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   const m = raw.toLowerCase();
   if (m.includes("invalid login credentials"))
-    return "That email and password do not match. Try again, or use an email link.";
+    return "That email and password do not match. Try again, or use an email code.";
   if (m.includes("already registered") || m.includes("already been registered"))
     return "There is already an account with that email. Log in instead.";
   if (m.includes("email not confirmed"))
-    return "Please open the confirmation link we emailed you first.";
+    return "Please enter the code we emailed you first.";
   if (m.includes("password should be"))
     return "Please use a password of at least 8 characters.";
   /* Supabase says "token has expired or is invalid" for a code that ran out,
@@ -633,6 +633,11 @@ function friendly(err: unknown): string {
     return "That code did not work. It may have expired, or been replaced by a newer one. Send yourself a fresh code.";
   if (m.includes("rate limit") || m.includes("too many"))
     return "Too many attempts. Please wait a minute and try again.";
+  /* Asking for a code on the log in page with an address nobody signed up
+     with. Supabase words it as if sign ups were closed, and they are not. The
+     link to create an account sits under the form. */
+  if (m.includes("signups not allowed for otp"))
+    return "There is no account with that email yet. Create an account first.";
   if (m.includes("signups not allowed"))
     return "New accounts are closed at the moment.";
   if (m.includes("provider is not enabled"))
