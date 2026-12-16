@@ -27,6 +27,7 @@ import {
 } from "react";
 import { getPlan, type PlanId } from "@/lib/plans";
 import { MAX_REFINES, REFINE_INTENTS } from "@/lib/refine";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/toast";
 
@@ -250,17 +251,28 @@ const steady = (prev: string | undefined, next: string) =>
 
 /* Who is asking. Every request to the pipeline carries the session's access
    token, and the pipeline checks it with Supabase before it does anything.
-   getSession renews an expired token by itself, so a dashboard left open
-   overnight still uploads in the morning. */
+   getSession renews an expired token by itself for as long as the session
+   lasts. Once the session is over there is nothing to renew, and a dashboard
+   left open would only fail at whatever it was asked next, so it goes to the
+   login instead and comes back to the same page afterwards. */
 let authClient: ReturnType<typeof supabaseBrowser> | undefined;
 
 async function pipeline(path: string, init: RequestInit = {}): Promise<Response> {
   if (authClient === undefined) authClient = supabaseBrowser();
   const headers = new Headers(init.headers);
   if (authClient) {
-    const { data } = await authClient.auth.getSession();
+    const { data, error } = await authClient.auth.getSession();
     const token = data.session?.access_token;
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    if (!token) {
+      // No connection is not the end of a session. Let the caller say so.
+      if (error && isAuthRetryableFetchError(error)) throw error;
+      const back = encodeURIComponent(window.location.pathname);
+      window.location.assign(`/login?next=${back}&ended=1`);
+      // The page is on its way out. Never settling keeps an error from
+      // flashing up on it first.
+      return new Promise<Response>(() => {});
+    }
+    headers.set("Authorization", `Bearer ${token}`);
   }
   return fetch(`${PIPELINE_URL}${path}`, { ...init, headers });
 }

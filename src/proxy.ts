@@ -38,6 +38,9 @@ const ADMIN_HOST = (process.env.ADMIN_HOST ?? "").trim().toLowerCase();
    login links to. Anything with a file extension passes too. */
 const ADMIN_OWN = ["/login", "/auth/", "/api/", "/terms", "/privacy"];
 
+/* The cookie Supabase keeps a session in, whole or in numbered pieces. */
+const SESSION_COOKIE = /^sb-.+-auth-token(\.\d+)?$/;
+
 type PendingCookie = { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] };
 
 export async function proxy(request: NextRequest) {
@@ -58,6 +61,15 @@ export async function proxy(request: NextRequest) {
   // No Supabase configured means no accounts: leave every route alone so the
   // demo dashboard and the landing pages keep working.
   if (!isAuthConfigured) return NextResponse.next();
+
+  /* Whether this browser arrived holding a session. Sessions run out: after
+     12 hours without use, or 7 days in any case, both set in Supabase under
+     Auth, Sessions. Someone who arrives with one that is over is told so on
+     the login page, rather than left wondering why they are looking at it.
+     Logging out clears the cookie, so they are not. */
+  const hadSession = request.cookies
+    .getAll()
+    .some(({ name, value }) => value !== "" && SESSION_COOKIE.test(name));
 
   // The cookies Supabase wants written, held until the response is chosen,
   // because the response may be a rewrite or a redirect rather than next().
@@ -88,6 +100,7 @@ export async function proxy(request: NextRequest) {
     url.pathname = pathname;
     url.search = "";
     if (next) url.searchParams.set("next", next);
+    if (pathname === "/login" && next && hadSession) url.searchParams.set("ended", "1");
     return finish(NextResponse.redirect(url));
   };
 

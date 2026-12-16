@@ -85,6 +85,8 @@ export function AuthForm({
   const [stage, setStage] = useState<Stage>("form");
 
   const isSignup = mode === "signup";
+  // Set by the proxy and the dashboard when a session ran out by itself.
+  const ended = !isSignup && params.get("ended") === "1";
 
   /* Supabase hashes the token against the lowercased address, so "Eve@..." on
      the way out and "eve@..." on the way back do not match. Normalise once and
@@ -288,6 +290,8 @@ export function AuthForm({
           ? "One winning ad. Three fresh creatives. Get started with three free tokens."
           : "Log in to refresh your winning ads."}
       </p>
+
+      {ended && <Notice>Your session has ended. Please log in again.</Notice>}
 
       {!configured && (
         <Notice>

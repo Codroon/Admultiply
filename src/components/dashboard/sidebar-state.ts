@@ -5,15 +5,14 @@ import { useCallback, useSyncExternalStore } from "react";
 /* Whether the sidebar is open to its full width.
 
    Slim is the default and needs nothing stored. A customer who opens it has
-   said how they like their workspace, so the choice is kept on the device,
-   next to the theme, and is there again on the next visit.
+   said how they like their workspace, so the choice is kept on the device
+   and is there again on the next visit.
 
-   It is kept the same way the theme is, for the same reason: the server
-   cannot read localStorage, so the shell carries a one line script that sets
-   `data-sidebar` before anything is painted, and the value is read through
-   useSyncExternalStore so React lands on what the script already set. The
-   layout itself is CSS reading that attribute (the `wide:` variant in
-   globals.css), which is why nothing jumps on load. */
+   The server cannot read localStorage, so the shell carries a one line
+   script that sets `data-sidebar` before anything is painted, and the value
+   is read through useSyncExternalStore so React lands on what the script
+   already set. The layout itself is CSS reading that attribute (the `wide:`
+   variant in globals.css), which is why nothing jumps on load. */
 
 const KEY = "admultiply-sidebar";
 
@@ -63,6 +62,16 @@ function write(open: boolean) {
   } catch {}
   listeners.forEach((l) => l());
 }
+
+/* True on the server and while React is hydrating what the server sent,
+   false for anything rendered in the browser afterwards. */
+const never = () => () => {};
+export const useFromServer = () =>
+  useSyncExternalStore(
+    never,
+    () => false,
+    () => true
+  );
 
 export function useSidebar(): [boolean, (open: boolean) => void] {
   const open = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);

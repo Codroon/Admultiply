@@ -58,8 +58,19 @@ export default function RootLayout({
       <body className="min-h-screen antialiased">
         <ThemeProvider
           attribute="class"
-          defaultTheme="light"
-          enableSystem={false}
+          /* One theme for the whole product. Every page opens in whatever the
+             visitor's computer or phone is set to. A signed in customer can
+             choose light or dark instead, in Settings, and that choice holds
+             on every page in this browser, so logging in never changes the
+             colour of the screen.
+
+             The key is the one the dashboard's own choice was kept under, so
+             a choice already made there still counts. The key the old switch
+             on the public pages wrote to is left unread: that switch is gone,
+             and there would be no way to undo what it once saved. */
+          defaultTheme="system"
+          enableSystem
+          storageKey="admultiply-workspace-mode"
           /* Suppresses every transition for the one frame the theme class
              flips. Without it the switch animates 67 elements at once and
              takes about a third of a second to settle, which reads as lag.

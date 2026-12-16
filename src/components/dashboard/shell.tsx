@@ -18,9 +18,8 @@ import { CheckoutReturn } from "./checkout-return";
 import { DashboardProvider, useDashboard, type Account } from "./dashboard-provider";
 import { PlansOverlay } from "./plans-overlay";
 import { Avatar, ProfileMenu } from "./profile-menu";
-import { SIDEBAR_BOOT, useSidebar } from "./sidebar-state";
+import { SIDEBAR_BOOT, useFromServer, useSidebar } from "./sidebar-state";
 import { UpgradeModal } from "./upgrade-modal";
-import { WorkspaceSurface, WorkspaceThemeProvider, useFromServer } from "./workspace-theme";
 
 const NAV = [
   { href: "/dashboard", label: "Home", icon: Home },
@@ -42,18 +41,18 @@ export function DashboardShell({
   account?: Account | null;
 }) {
   return (
-    <WorkspaceThemeProvider>
-      <WorkspaceSurface>
-        <ToastProvider>
-          <DashboardProvider account={account}>
-            <ShellInner>{children}</ShellInner>
-            <PlansOverlay />
-            <UpgradeModal />
-            <CheckoutReturn />
-          </DashboardProvider>
-        </ToastProvider>
-      </WorkspaceSurface>
-    </WorkspaceThemeProvider>
+    // `workspace` carries the dashboard's quieter dark values and colours the
+    // page behind it; both are in globals.css.
+    <div className="workspace bg-[var(--color-canvas)] text-[var(--color-ink)] dark:bg-[var(--color-canvas-dark)] dark:text-[var(--color-ink-dark)]">
+      <ToastProvider>
+        <DashboardProvider account={account}>
+          <ShellInner>{children}</ShellInner>
+          <PlansOverlay />
+          <UpgradeModal />
+          <CheckoutReturn />
+        </DashboardProvider>
+      </ToastProvider>
+    </div>
   );
 }
 
@@ -64,8 +63,8 @@ export function DashboardShell({
    at the top turns it into a toggle, and that opens the sidebar to its full
    width, with the names written out. The choice is kept on the device.
 
-   Everything about the account, the plan, the tokens, settings, the theme
-   and logging out, is one menu behind the avatar so none of it takes a
+   Everything about the account, the plan, the tokens, settings and
+   logging out, is one menu behind the avatar so none of it takes a
    permanent place on screen. The page itself gets the rest of the window,
    with no bar across the top.
 

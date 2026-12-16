@@ -4,7 +4,6 @@ import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { LogoMark } from "@/components/logo";
-import { ThemeToggle } from "@/components/theme-toggle";
 import type { ReactNode } from "react";
 
 /* The frame around signing in.
@@ -23,10 +22,6 @@ import type { ReactNode } from "react";
 export function AuthShell({ children }: { children: ReactNode }) {
   return (
     <div className="relative min-h-dvh bg-[var(--color-surface)] p-4 transition-colors dark:bg-[#09090B] sm:p-6 lg:p-8">
-      <div className="absolute right-4 top-4 z-20 sm:right-6 sm:top-6 lg:right-8 lg:top-8">
-        <ThemeToggle />
-      </div>
-
       {/* The subtracted height has to track the padding above, or the page
           grows taller than the viewport and picks up a scrollbar with nothing
           below the fold to scroll to. */}

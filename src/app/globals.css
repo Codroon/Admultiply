@@ -1,24 +1,12 @@
 @import "tailwindcss";
 
-/* Dark applies in three cases, and the workspace is why.
+/* Dark is one class on <html>, and next-themes writes it: from the device's
+   own setting, or from the choice made in Settings. The public pages, the
+   login and the dashboard all read the same one.
 
-   next-themes owns `<html>` and writes `light` or `dark` on it. The dashboard
-   carries its own mode on a wrapper div so switching it does not relight the
-   marketing pages, which means the wrapper has to be able to override <html>
-   in both directions: force dark on a light site, and force light on a dark
-   one.
-
-   That cannot be done by cancelling `.dark` alone, because an ancestor
-   `.light` from <html> would then cancel the wrapper too. So the workspace
-   uses its own class names, and they win by being named in their own branch
-   instead of by document order:
-
-     1. anything inside `.ws-dark` is dark, whatever <html> says
-     2. anything inside `.ws-system` is dark when the device is, which is
-        the default: the workspace follows the customer's own setting until
-        they choose otherwise
-     3. anything inside `.dark` is dark, unless a workspace wrapper has its
-        own answer
+   `.ws-light` and `.ws-dark` hold a part of a page to one theme whatever
+   <html> says. Only the component sheet at /kit uses them, to show both side
+   by side.
 
    Every selector is wrapped in `:where()` so the variant stays at zero
    specificity. */
@@ -26,12 +14,7 @@
   &:where(.ws-dark, .ws-dark *) {
     @slot;
   }
-  @media (prefers-color-scheme: dark) {
-    &:where(.ws-system, .ws-system *) {
-      @slot;
-    }
-  }
-  &:where(.dark, .dark *):not(:where(.ws-light, .ws-light *, .ws-system, .ws-system *)) {
+  &:where(.dark, .dark *):not(:where(.ws-light, .ws-light *)) {
     @slot;
   }
 }
@@ -321,10 +304,10 @@
    by a hairline edge, not a grey fill, so the footage is the brightest thing
    on screen. Scoped to the workspace wrapper, so nothing outside it moves.
 
-   These are the dark values only, so `.ws-system` can carry them all the
-   time: nothing reads them until the device is dark. */
-.ws-dark,
-.ws-system {
+   These are the dark values only, so the wrapper can carry them all the
+   time: nothing reads them until the theme is dark. */
+.workspace,
+.ws-dark {
   --color-surface-dark-muted: #111111;
   --color-surface-dark-card: #141414;
   --color-border-dark-subtle: #232323;
@@ -339,44 +322,27 @@
   --color-border-dark-subtle: #232323;
 }
 
-/* Scrollbars, form controls and autofill follow the workspace too. */
+/* Scrollbars, form controls and autofill on the component sheet. Everywhere
+   else next-themes sets this on <html>. */
 .ws-dark {
   color-scheme: dark;
 }
 .ws-light {
   color-scheme: light;
 }
-.ws-system {
-  color-scheme: light dark;
-}
-
-/* The page behind the workspace. Without this the body keeps the marketing
-   site's colour, and it shows: as a white band when an iPhone overscrolls a
-   dark dashboard, and as the tint Safari gives its toolbar. */
-body:has(.ws-dark) {
-  background-color: var(--color-canvas-dark);
-}
-body:has(.ws-light) {
-  background-color: var(--color-canvas);
-}
-body:has(.ws-system) {
-  background-color: var(--color-canvas);
-}
-@media (prefers-color-scheme: dark) {
-  body:has(.ws-system) {
-    background-color: var(--color-canvas-dark);
-  }
-}
 
 /* The public pages stand on the same off-white page as the dashboard, so a
    white card reads as a card on both. The body takes the colour too, or an
-   iPhone shows a white band when the page is pulled past its end. */
+   iPhone shows a band of another colour when the page is pulled past its
+   end, and Safari tints its toolbar with it. */
 .site,
-body:has(.site) {
+body:has(.site),
+body:has(.workspace) {
   background-color: var(--color-canvas);
 }
 .dark .site,
-.dark body:has(.site) {
+.dark body:has(.site),
+.dark body:has(.workspace) {
   background-color: var(--color-canvas-dark);
 }
 

@@ -73,6 +73,11 @@ The waitlist is closed, so nothing is stored through `/api/waitlist` unless `WAI
 | `/login`, `/signup` | Auth UI (not yet functional) |
 | `/api/waitlist` | Closed at launch. Answers 410 unless `WAITLIST_OPEN=1` is set, then POST (capture) and PATCH (survey) write to Supabase |
 
+## Theme and sessions
+
+- **Theme:** one for the whole site, set on `<html>` by next-themes. It follows the visitor's device, and a signed in customer can pick light or dark in Settings, Appearance. Set up in `src/app/layout.tsx`.
+- **Sessions:** a customer is logged out after 12 hours without use, or 7 days in any case. Both limits are Supabase settings (Auth, Sessions), not code, so a new Supabase project needs them set again. `src/proxy.ts` sends an ended session to the login with a message.
+
 ## Workflow
 
 Feature branches → push to GitHub → PR → merge to `main` → Vercel auto-deploys. Do not push directly to `main`.

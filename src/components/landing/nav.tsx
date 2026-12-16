@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { Logo } from "@/components/logo";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { buttonClass } from "@/components/ui/button";
 import { LANDING } from "@/lib/site";
 
@@ -89,20 +88,10 @@ export function Nav() {
         </nav>
 
         <div className="flex items-center gap-1 sm:gap-1.5">
-          {/* Hidden on a phone. Measured at 393px the logo and this toggle
-              met at exactly the same pixel with no gap between them, and a
-              wordmark touching a control reads as broken even when nothing
-              technically overlaps. Of the things in this row the toggle is
-              the one a first time visitor needs least. The cost is real
-              though: the site opens in light for everyone (the theme
-              provider is set to light with system following off), so on a
-              phone there is no way to switch this page to dark. Signed in
-              users still can, from Settings. Log in stays, for the reason
-              below. */}
-          <span className="hidden sm:flex">
-            <ThemeToggle />
-          </span>
-          {/* Two actions now that accounts exist. Returning customers are the
+          {/* No theme switch here. The site opens in the visitor's own light
+              or dark, and the choice to change it is in Settings.
+
+              Two actions now that accounts exist. Returning customers are the
               quieter of the two: they already know where they are going, and
               the loud button belongs to the people who do not. It stays on a
               phone as well, tighter, because sending someone who already pays

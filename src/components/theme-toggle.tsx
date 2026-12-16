@@ -5,13 +5,16 @@ import { useTheme } from "next-themes";
 import { Moon, Sun } from "lucide-react";
 import { motion } from "framer-motion";
 
+/* Light or dark in one press, for the admin. `resolvedTheme` and not `theme`,
+   because until someone presses it the answer is "system", and the switch has
+   to show which of the two that is right now. */
 export function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => setMounted(true), []);
 
-  const isDark = mounted && theme === "dark";
+  const isDark = mounted && resolvedTheme === "dark";
 
   return (
     <button

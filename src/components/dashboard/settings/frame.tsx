@@ -9,6 +9,7 @@ import {
   CreditCard,
   History,
   ReceiptText,
+  SunMoon,
   UserRound,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -20,6 +21,7 @@ const ITEMS = [
   { href: `${ROOT}/invoices`, label: "Invoices", icon: ReceiptText },
   { href: `${ROOT}/token-history`, label: "Token history", icon: History },
   { href: `${ROOT}/account`, label: "Account", icon: UserRound },
+  { href: `${ROOT}/appearance`, label: "Appearance", icon: SunMoon },
 ];
 
 const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";

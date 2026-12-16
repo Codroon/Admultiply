@@ -7,26 +7,17 @@ import {
   ChevronRight,
   LogOut,
   MessageSquare,
-  Palette,
   Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/ui/meter";
-import { Segmented } from "@/components/ui/segmented";
 import { day } from "@/lib/dates";
 import { getPlan, upgradeCta } from "@/lib/plans";
 import { useDashboard } from "./dashboard-provider";
-import { useWorkspaceTheme, type WorkspaceMode } from "./workspace-theme";
 
 const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
 const row =
   "flex h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.07] lg:h-10";
-
-const THEMES: { value: WorkspaceMode; label: string }[] = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 export function Avatar({ name, className = "" }: { name: string; className?: string }) {
   return (
@@ -40,8 +31,7 @@ export function Avatar({ name, className = "" }: { name: string; className?: str
 }
 
 /* Everything about the account in one place: the plan, the tokens and when
-   they come back, the way to more of them, settings, the theme, and the way
-   out.
+   they come back, the way to more of them, settings, and the way out.
 
    One panel, two shapes. Beside the rail on a desktop it is a small panel
    that opens from the avatar. On a phone the same panel is a sheet that
@@ -118,7 +108,6 @@ export function ProfileMenu({
 
 function MenuBody({ onNavigate }: { onNavigate: () => void }) {
   const { userName, email, plan, tokens, billing, openPlans } = useDashboard();
-  const { mode, setMode } = useWorkspaceTheme();
   const current = getPlan(plan);
   const cta = upgradeCta(plan);
 
@@ -182,13 +171,6 @@ function MenuBody({ onNavigate }: { onNavigate: () => void }) {
           <Settings size={16} />
           Settings
         </Link>
-        <div className="flex h-11 items-center justify-between gap-3 px-3 lg:h-10">
-          <span className="flex items-center gap-2.5 text-sm font-medium">
-            <Palette size={16} />
-            Theme
-          </span>
-          <Segmented label="Theme" size="sm" value={mode} onChange={setMode} options={THEMES} />
-        </div>
         <Link href="/dashboard/feedback" onClick={onNavigate} className={row}>
           <MessageSquare size={16} />
           Product feedback
