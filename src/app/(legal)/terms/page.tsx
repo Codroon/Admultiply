@@ -9,7 +9,7 @@ import {
   TwoSides,
   type LegalSection,
 } from "@/components/legal/legal";
-import { COMPANY } from "@/lib/company";
+import { COMPANY, REGISTERED_ROWS } from "@/lib/company";
 
 export const metadata: Metadata = {
   title: "Terms of Service · AdMultiply",
@@ -19,13 +19,14 @@ export const metadata: Metadata = {
 
 /* DRAFT FOR LEGAL REVIEW. Written to describe the product as it actually
    behaves, in plain English, but not checked by a solicitor. A lawyer should
-   confirm, at minimum: the liability cap in "Our responsibility to you", the
-   governing law in "The law that applies" (England and Wales is an
-   assumption, the business is only known to be UK based), and that the
-   trading name here matches the registered entity. If AdMultiply is a
-   limited company, UK law also wants its registered name, number and office
-   address shown on the site: they go in lib/company.ts and appear in "Who
-   these terms are with" once they are filled in.
+   confirm, at minimum: the liability cap in "Our responsibility to you" and
+   the governing law in "The law that applies" (England and Wales, which is
+   where the company is registered).
+
+   The company is named in full in the intro and in "Who these terms are
+   with". Everywhere else on this page AdMultiply means the product. UK law
+   also wants the registered office address shown on the site: it goes in
+   lib/company.ts and appears here once it is filled in.
 
    Positions that are the client's, because they are policy and not fact:
    unused tokens do not roll over ("Plans and tokens", which matches the
@@ -82,19 +83,14 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          {COMPANY.name} (<Term>we</Term>, <Term>us</Term>) is a business
-          based in the {COMPANY.country}. We run {COMPANY.site} and the{" "}
-          {COMPANY.name} service.
+          {COMPANY.legalName} (<Term>we</Term>, <Term>us</Term>) is a private
+          limited company registered in {COMPANY.registeredIn}. We run{" "}
+          {COMPANY.site} and the {COMPANY.name} service.
         </p>
         <Facts
           rows={[
-            ["Business", COMPANY.legalName || COMPANY.name],
-            ...(COMPANY.companyNumber
-              ? ([["Company number", COMPANY.companyNumber]] as [string, string][])
-              : []),
-            ...(COMPANY.registeredOffice
-              ? ([["Registered office", COMPANY.registeredOffice]] as [string, string][])
-              : []),
+            ["Company", COMPANY.legalName],
+            ...REGISTERED_ROWS,
             ["Based in", COMPANY.country],
             ["Website", COMPANY.site],
             ["General questions", <Mail key="hello" to={COMPANY.hello} />],
@@ -365,13 +361,13 @@ export default function TermsPage() {
     <LegalPage
       path="/terms"
       title="Terms of Service"
-      updated="16 December 2026"
+      updated="22 December 2026"
       intro={
         <p>
-          These terms are the agreement between you and AdMultiply for using
-          admultiply.io and the AdMultiply service. By creating an account or
-          using the service you agree to them. If you use AdMultiply for a
-          business, you confirm you are allowed to agree on its behalf.
+          These terms are the agreement between you and {COMPANY.legalName}{" "}
+          for using admultiply.io and the AdMultiply service. By creating an
+          account or using the service you agree to them. If you use AdMultiply
+          for a business, you confirm you are allowed to agree on its behalf.
         </p>
       }
       sections={SECTIONS}

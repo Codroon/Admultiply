@@ -44,13 +44,6 @@ const GROUPS = [
   },
 ];
 
-/* The registered details of the business, once lib/company.ts has them. */
-const REGISTERED = [
-  COMPANY.legalName,
-  COMPANY.companyNumber && `Company number ${COMPANY.companyNumber}`,
-  COMPANY.registeredOffice && `Registered office: ${COMPANY.registeredOffice}`,
-].filter(Boolean);
-
 export function Footer() {
   const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
 
@@ -127,9 +120,6 @@ export function Footer() {
           <span>© {new Date().getFullYear()} AdMultiply. All rights reserved.</span>
           <span>Cuts sized for TikTok, Reels and Shorts.</span>
         </div>
-        {REGISTERED.length > 0 && (
-          <p className={`mt-3 text-[13px] leading-relaxed ${muted}`}>{REGISTERED.join(" · ")}</p>
-        )}
       </motion.div>
 
       {/* The wordmark, clipped by the bottom of the page */}

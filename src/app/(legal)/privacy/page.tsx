@@ -7,7 +7,7 @@ import {
   Term,
   type LegalSection,
 } from "@/components/legal/legal";
-import { COMPANY } from "@/lib/company";
+import { COMPANY, REGISTERED_ROWS } from "@/lib/company";
 
 export const metadata: Metadata = {
   title: "Privacy Policy · AdMultiply",
@@ -53,17 +53,15 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          {COMPANY.name} (<Term>we</Term>, <Term>us</Term>) is a business
-          based in the {COMPANY.country}. We run {COMPANY.site} and the{" "}
-          {COMPANY.name} service, and we are the controller of the personal
-          data described here.
+          {COMPANY.legalName} (<Term>we</Term>, <Term>us</Term>) is a private
+          limited company registered in {COMPANY.registeredIn}. We run{" "}
+          {COMPANY.site} and the {COMPANY.name} service, and we are the
+          controller of the personal data described here.
         </p>
         <Facts
           rows={[
-            ["Controller", COMPANY.legalName || COMPANY.name],
-            ...(COMPANY.registeredOffice
-              ? ([["Registered office", COMPANY.registeredOffice]] as [string, string][])
-              : []),
+            ["Controller", COMPANY.legalName],
+            ...REGISTERED_ROWS,
             ["Based in", COMPANY.country],
             ["About your data", <Mail key="privacy" to={COMPANY.privacy} />],
           ]}
@@ -341,11 +339,11 @@ export default function PrivacyPage() {
     <LegalPage
       path="/privacy"
       title="Privacy Policy"
-      updated="16 December 2026"
+      updated="22 December 2026"
       intro={
         <p>
-          This policy explains what personal data AdMultiply collects, why,
-          who it is shared with, and the rights you have over it.
+          This policy explains what personal data {COMPANY.legalName} collects,
+          why, who it is shared with, and the rights you have over it.
         </p>
       }
       sections={SECTIONS}

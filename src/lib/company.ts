@@ -1,11 +1,15 @@
 /* Who runs AdMultiply and how to reach them. One place, so the three legal
-   pages and the footer always show the same details.
+   pages always show the same details.
 
-   The last three are empty on purpose. If AdMultiply trades as a limited
-   company, UK law wants its registered name, its company number and its
-   registered office shown on the website. They are the client's to supply
-   and nothing is guessed here. Fill them in and they appear on the Terms
-   page and in the footer with no other change. */
+   `name` is the brand, and it is what the whole site uses. `legalName` is
+   the company behind it, taken from its certificate of incorporation (19
+   December 2026), and it belongs on the legal pages only. That split is the
+   client's decision.
+
+   `registeredOffice` is still empty. The certificate only says the office is
+   in England and Wales, and UK law wants the full address on the website.
+   Fill it in and it appears on the Terms and Privacy pages with no other
+   change. */
 export const COMPANY = {
   name: "AdMultiply",
   site: "admultiply.io",
@@ -15,10 +19,20 @@ export const COMPANY = {
   support: "support@admultiply.io",
   hello: "hello@admultiply.io",
   privacy: "privacy@admultiply.io",
-  legalName: "",
-  companyNumber: "",
+  legalName: "AdMultiply Limited",
+  companyNumber: "17645341",
+  registeredIn: "England and Wales",
   registeredOffice: "",
 };
+
+/* The registered details as table rows, for the pages that list them. */
+export const REGISTERED_ROWS: [string, string][] = [
+  ["Company number", COMPANY.companyNumber],
+  ["Registered in", COMPANY.registeredIn],
+  ...(COMPANY.registeredOffice
+    ? ([["Registered office", COMPANY.registeredOffice]] as [string, string][])
+    : []),
+];
 
 /* The legal pages by their full names, as the footer lists them and as each
    page links to the other two. */

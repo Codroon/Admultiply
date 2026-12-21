@@ -13,9 +13,9 @@ export const metadata: Metadata = {
    reworded here: a change to the policy comes from her.
 
    Two things on this page are ours and not hers. The intro line, and the
-   first section, "At a glance", which restates her policy in five rows and
-   promises nothing she does not. If the policy changes, change that table
-   with it.
+   first section, "At a glance", which restates her policy in short, names
+   the company, and promises nothing she does not. If the policy changes,
+   change that table with it.
 
    Section 4 of the Terms of Service says the same things in short and links
    here, so the two have to be kept in step. */
@@ -38,6 +38,10 @@ const SECTIONS: LegalSection[] = [
           ["Refunds", "Payments are non-refundable, except where the law requires otherwise."],
           ["Billing errors", "Contact us. Refund requests are reviewed case by case."],
           ["Contact", <Mail key="mail" to={COMPANY.support} />],
+          [
+            "Company",
+            `${COMPANY.legalName}, company number ${COMPANY.companyNumber}, registered in ${COMPANY.registeredIn}.`,
+          ],
         ]}
       />
     ),
@@ -122,11 +126,12 @@ export default function RefundPolicyPage() {
     <LegalPage
       path="/refund-policy"
       title="Refund and Cancellation Policy"
-      updated="16 December 2026"
+      updated="22 December 2026"
       intro={
         <p>
-          This policy explains how AdMultiply subscriptions are billed, how to
-          cancel, and when a payment can be refunded.
+          AdMultiply subscriptions are provided by {COMPANY.legalName}. This
+          policy explains how they are billed, how to cancel, and when a
+          payment can be refunded.
         </p>
       }
       sections={SECTIONS}
