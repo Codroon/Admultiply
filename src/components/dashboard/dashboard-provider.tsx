@@ -278,6 +278,9 @@ async function pipeline(path: string, init: RequestInit = {}): Promise<Response>
       // No connection is not the end of a session. Let the caller say so.
       if (error && isAuthRetryableFetchError(error)) throw error;
       const back = encodeURIComponent(window.location.pathname);
+      // A full page load on purpose: it drops every page kept in this tab, so
+      // whoever signs in next starts from nothing.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign(`/login?next=${back}&ended=1`);
       // The page is on its way out. Never settling keeps an error from
       // flashing up on it first.
