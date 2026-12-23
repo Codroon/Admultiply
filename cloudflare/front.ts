@@ -28,12 +28,36 @@ const HERE = new Set([
 
 type Env = { SERVER: { fetch(request: Request): Promise<Response> }; ADMIN_HOST?: string };
 
+/* One address, and always the secure one. Logins are kept per address, so
+   someone on www would otherwise have to log in again. */
+function moved(url: URL): Response | null {
+  const to = new URL(url);
+  if (url.hostname !== "localhost") to.protocol = "https:";
+  to.hostname = url.hostname.replace(/^www\./, "");
+  return to.href === url.href ? null : Response.redirect(to.href, 308);
+}
+
+/* Two things Vercel does by itself. Built pages come out marked to be kept
+   for a year, meant for a cache this site does not have: a browser would go
+   on showing the page of an older release. Files are not affected, they
+   never pass through here. */
+function finished(res: Response): Response {
+  const out = new Response(res.body, res);
+  const keep = out.headers.get("Cache-Control");
+  if (!keep || keep.includes("s-maxage")) out.headers.set("Cache-Control", "private, max-age=0, must-revalidate");
+  out.headers.set("Strict-Transport-Security", "max-age=63072000");
+  return out;
+}
+
 const front = {
-  fetch(request: Request, env: Env, ctx: unknown): Promise<Response> {
-    const { hostname, pathname } = new URL(request.url);
+  async fetch(request: Request, env: Env, ctx: unknown): Promise<Response> {
+    const url = new URL(request.url);
+    const elsewhere = moved(url);
+    if (elsewhere) return elsewhere;
+
     // The admin's address has its own pages at the same paths.
-    const here = HERE.has(pathname) && hostname !== env.ADMIN_HOST;
-    return here ? site.fetch(request, env, ctx) : env.SERVER.fetch(request);
+    const here = HERE.has(url.pathname) && url.hostname !== env.ADMIN_HOST;
+    return finished(await (here ? site.fetch(request, env, ctx) : env.SERVER.fetch(request)));
   },
 };
 

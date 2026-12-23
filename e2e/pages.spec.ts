@@ -43,3 +43,14 @@ for (const path of ["/", "/pricing", "/login", "/terms", "/privacy", "/refund-po
     expect(errors).toEqual([]);
   });
 }
+
+/* Only on Cloudflare, where each of these has gone wrong once: every visit
+   made the page again, and browsers were told to keep it for a month. */
+test("pages are ready made, and browsers ask for them again", async ({ request }) => {
+  test.skip(process.env.E2E_HOST !== "cloudflare", "Vercel does this by itself");
+  for (const path of ["/", "/pricing", "/login"]) {
+    const headers = (await request.get(path)).headers();
+    expect(headers["x-opennext-cache"], path).toBe("HIT");
+    expect(headers["cache-control"], path).toBe("private, max-age=0, must-revalidate");
+  }
+});
