@@ -35,6 +35,9 @@ export const metadata: Metadata = {
    and "Paid plans, cancelling and refunds" says the same things in short
    and links to it. Keep the two in step.
 
+   "Who you pay" describes Stripe's Managed Payments, where Link is the seller
+   on record. It has to go if lib/billing ever stops asking for that.
+
    The first section is a summary of clauses further down. Every row of it
    has to stay true to the section it comes from. */
 
@@ -164,6 +167,10 @@ const SECTIONS: LegalSection[] = [
         </p>
         <Facts
           rows={[
+            [
+              "Who you pay",
+              `Payments are handled by Stripe. The official seller for your payment is Link, which is part of Stripe. Link collects the money, adds any VAT or sales tax that applies and sends your receipt, so you will see its name on your receipt and your bank statement. ${COMPANY.legalName} provides the service itself.`,
+            ],
             [
               "Cancelling",
               "At any time, in your account settings. Cancelling takes effect at the end of your current billing period, and your plan stays active until then. No further payments are taken unless you subscribe again.",
@@ -361,7 +368,7 @@ export default function TermsPage() {
     <LegalPage
       path="/terms"
       title="Terms of Service"
-      updated="22 December 2026"
+      updated="24 December 2026"
       intro={
         <p>
           These terms are the agreement between you and {COMPANY.legalName}{" "}
