@@ -85,7 +85,7 @@ export function AuthForm({
   const [stage, setStage] = useState<Stage>("form");
 
   const isSignup = mode === "signup";
-  // Set by the proxy and the dashboard when a session ran out by itself.
+  // Set by middleware.ts and the dashboard when a session ran out by itself.
   const ended = !isSignup && params.get("ended") === "1";
 
   /* Supabase hashes the token against the lowercased address, so "Eve@..." on

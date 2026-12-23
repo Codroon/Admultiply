@@ -9,7 +9,7 @@ import { loadAdminSnapshot } from "@/lib/admin-data";
 /* Staff only.
  *
  * These pages show every customer's jobs, spend and billing, so the guard
- * sits here, next to the data, as well as in the proxy. The proxy only sends
+ * sits here, next to the data, as well as in middleware.ts. That only sends
  * the signed out to log in; this is the check that counts.
  *
  * A visitor without the role gets a 404, not a 403. There is no reason to

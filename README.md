@@ -76,7 +76,7 @@ The waitlist is closed, so nothing is stored through `/api/waitlist` unless `WAI
 ## Theme and sessions
 
 - **Theme:** one for the whole site, set on `<html>` by next-themes. It follows the visitor's device, and a signed in customer can pick light or dark in Settings, Appearance. Set up in `src/app/layout.tsx`.
-- **Sessions:** a customer is logged out after 12 hours without use, or 7 days in any case. Both limits are Supabase settings (Auth, Sessions), not code, so a new Supabase project needs them set again. `src/proxy.ts` sends an ended session to the login with a message.
+- **Sessions:** a customer is logged out after 12 hours without use, or 7 days in any case. Both limits are Supabase settings (Auth, Sessions), not code, so a new Supabase project needs them set again. `src/middleware.ts` sends an ended session to the login with a message.
 
 ## Workflow
 
@@ -99,6 +99,10 @@ node scripts/check-live.mjs             # the live site, read only
 ```
 
 `e2e:build` leaves a test build in `.next`. Run `npm run build` again before `npm start`.
+
+## Cloudflare
+
+The site can also be packed for Cloudflare Workers: [wrangler.jsonc](wrangler.jsonc), [open-next.config.ts](open-next.config.ts) and the folder [cloudflare/](cloudflare). `npm run cf:build` refuses to run where there are `.env` files, because they would become part of what is uploaded. GitHub's checks run the browser tests on Cloudflare's own engine as well.
 
 ## Docs
 

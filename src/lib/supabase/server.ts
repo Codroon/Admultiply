@@ -6,7 +6,7 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL, isAuthConfigured } from "./env";
  *
  * `cookies()` is async in Next 16, hence the await. Writing cookies is also
  * forbidden while rendering a Server Component, and the only place a write is
- * genuinely needed is a token refresh, which proxy.ts already does on every
+ * genuinely needed is a token refresh, which middleware.ts already does on every
  * request. So the setter swallows that specific failure rather than crashing a
  * page that merely wanted to know who was signed in.
  */
@@ -21,7 +21,7 @@ export async function supabaseServer() {
         try {
           list.forEach(({ name, value, options }) => store.set(name, value, options));
         } catch {
-          // Render phase: proxy.ts refreshes the session instead.
+          // Render phase: middleware.ts refreshes the session instead.
         }
       },
     },

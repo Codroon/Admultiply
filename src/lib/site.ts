@@ -9,6 +9,6 @@ export const LANDING = "/";
 /* Picking a paid plan on a public page means signing up and then paying. The
    sign up finishes on the plan grid in Billing rather than the upload screen,
    so the plan they chose is one click away. A visitor who is already signed
-   in is sent straight there by the proxy. */
+   in is sent straight there by middleware.ts. */
 export const signupFor = (price: number) =>
   price === 0 ? "/signup" : "/signup?next=/dashboard/billing";

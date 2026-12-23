@@ -24,6 +24,8 @@ export function stripe(): Stripe | null {
     // A checkout click waits on this. Two tries is enough to ride out a
     // blip without leaving someone staring at a spinner.
     maxNetworkRetries: 2,
+    // Cloudflare speaks fetch, and so does every other host we might be on.
+    httpClient: Stripe.createFetchHttpClient(),
     timeout: 20000,
   });
   return client;

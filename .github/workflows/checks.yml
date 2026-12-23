@@ -75,6 +75,10 @@ jobs:
           - name: Chrome, Edge and Android
             os: ubuntu-latest
             projects: --project=chrome --project=edge --project=android
+          - name: On Cloudflare's own engine
+            os: ubuntu-latest
+            projects: --project=chrome --project=android
+            host: cloudflare
           - name: Firefox, with and without decoders
             os: ubuntu-latest
             projects: --project=firefox --project=firefox-no-decoders
@@ -99,8 +103,13 @@ jobs:
         run: echo "HOME=/root" >> "$GITHUB_ENV"
       - name: Build
         run: npm run e2e:build
+        env:
+          E2E_HOST: ${{ matrix.host }}
       - name: Test
         run: npm run e2e -- ${{ matrix.projects }}
+        env:
+          E2E_HOST: ${{ matrix.host }}
+          WRANGLER_SEND_METRICS: "false"
       - name: Keep what went wrong
         if: failure()
         uses: actions/upload-artifact@v7

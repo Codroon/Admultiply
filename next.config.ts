@@ -23,7 +23,7 @@ const nextConfig: NextConfig = {
       // links people shared to it land on the homepage. Temporary (307) on
       // purpose: /waitlist may become a real path again.
       // Not on the admin's own address, where /waitlist is the admin page.
-      // Config redirects run before the proxy, so without this the admin's
+      // Config redirects run before middleware.ts, so without this the admin's
       // Waitlist link would land on its Overview.
       {
         source: "/waitlist",

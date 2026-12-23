@@ -16,7 +16,7 @@ export default async function DashboardLayout({
 }) {
   /* The real gate.
    *
-   * proxy.ts also redirects people without a session, but Next's own guidance
+   * middleware.ts also redirects people without a session, but Next's own guidance
    * is that it is an optimistic check and not a security boundary. This runs
    * next to the data, on the server, and is what actually decides.
    *

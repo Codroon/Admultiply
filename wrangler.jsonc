@@ -1,0 +1,31 @@
+/* The website on Cloudflare. Secrets are not here and never should be: they
+   are kept on the Worker itself (npx wrangler secret put NAME). It needs
+   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, STRIPE_SECRET_KEY and
+   STRIPE_WEBHOOK_SECRET. */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "admultiply",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+
+  // Without this, the small script that sets light or dark before the page is
+  // drawn arrives broken ("__name is not defined").
+  "keep_names": false,
+
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "images": { "binding": "IMAGES" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "admultiply" }],
+
+  // Next to the database, which a dashboard page asks several times. Files
+  // are still served from wherever the visitor is.
+  "placement": { "region": "aws:us-east-1" },
+
+  // Once a day, see cloudflare/worker.ts.
+  "triggers": { "crons": ["0 7 * * *"] },
+
+  "observability": { "enabled": true },
+
+  // A test address for now. The real ones are added when the site moves.
+  "workers_dev": true
+}

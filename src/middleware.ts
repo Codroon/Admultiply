@@ -4,10 +4,12 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL, isAuthConfigured } from "@/lib/supabas
 
 /* Session refresh, a first look at who is asking, and the admin's own address.
  *
- * This file is `proxy.ts`, not `middleware.ts`. Next 16 renamed it; the old
- * name is simply not picked up, so a session refresh written the way every
- * Supabase guide still shows it would never run, and people would be signed
- * out seemingly at random as their tokens expired.
+ * This file is `middleware.ts`, which Next 16 calls the old name for
+ * `proxy.ts`. It is kept on purpose. A proxy.ts always runs on Node.js, which
+ * Cloudflare's adapter calls experimental and does not support, while a
+ * middleware.ts runs on the edge runtime, which it does. Every page passes
+ * through here, so it is no place for an experiment. Rename it, and the
+ * function in it, once the adapter supports the other one.
  *
  * Three jobs:
  *
@@ -43,7 +45,7 @@ const SESSION_COOKIE = /^sb-.+-auth-token(\.\d+)?$/;
 
 type PendingCookie = { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] };
 
-export async function proxy(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const host = (request.headers.get("host") ?? "").split(":")[0].toLowerCase();
   const onAdminHost = ADMIN_HOST !== "" && host === ADMIN_HOST;

@@ -10,6 +10,10 @@ import { TEST_ENV } from "./e2e/env.mjs";
    name. So these are the three that exist, at the two sizes that matter,
    and the one hard case: Firefox on a Linux laptop with no video decoders. */
 
+/* E2E_HOST=cloudflare runs the same tests on Cloudflare's own engine instead
+   of Node.js. It needs a clean copy of the code: see cloudflare/build.mjs. */
+const onCloudflare = process.env.E2E_HOST === "cloudflare";
+
 const laptop = { viewport: { width: 1440, height: 900 } };
 
 export default defineConfig({
@@ -54,6 +58,11 @@ export default defineConfig({
   ],
   webServer: [
     { command: "node e2e/pipeline.mjs", url: "http://localhost:8901/health" },
-    { command: "npx next start -p 3100", url: "http://localhost:3100/login", env: TEST_ENV },
+    {
+      command: onCloudflare ? "npm run cf:start" : "npx next start -p 3100",
+      url: "http://localhost:3100/login",
+      env: TEST_ENV,
+      timeout: 90_000,
+    },
   ],
 });
