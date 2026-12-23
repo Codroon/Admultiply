@@ -1,0 +1,122 @@
+name: Checks
+
+# Everything that has to be true before a change goes live. Runs on every
+# branch, so a change is known to be good before it reaches main.
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+# Reading the code is all any of this needs. No secrets are used.
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: Site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: House rules
+        run: node scripts/check-house-rules.mjs
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      # After the build, which writes the types of the routes.
+      - name: Types
+        run: npm run types
+
+  pipeline:
+    name: Video pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # The same image Railway builds, so its FFmpeg and its Python are the
+      # ones being tested and not this machine's.
+      - name: Build the server image
+        run: docker build --tag pipeline spike
+      - name: Tests
+        run: docker run --rm pipeline python -m unittest discover --pattern "test_*.py"
+      - name: The server starts and answers
+        run: |
+          docker run --detach --name server --publish 8000:8000 pipeline
+          for i in $(seq 1 20); do
+            # Without its settings it says it is not ready. That is an answer.
+            code=$(curl --silent --output answer.json --write-out '%{http_code}' localhost:8000/health || true)
+            if [ "$code" = 200 ] || [ "$code" = 503 ]; then cat answer.json; exit 0; fi
+            sleep 1
+          done
+          docker logs server
+          exit 1
+
+  browsers:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Chrome, Edge and Android
+            os: ubuntu-latest
+            projects: --project=chrome --project=edge --project=android
+            install: ""
+          - name: Firefox, with and without decoders
+            os: ubuntu-latest
+            projects: --project=firefox --project=firefox-no-decoders
+            install: firefox
+          # Safari's engine on Apple's own system, where the video decoders
+          # are the ones an iPhone has. If the repository becomes private,
+          # a minute here counts as ten of the free ones.
+          - name: Safari and iPhone
+            os: macos-latest
+            projects: --project=safari --project=iphone
+            install: webkit
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Browser
+        if: matrix.install != ''
+        run: npx playwright install --with-deps ${{ matrix.install }}
+      - name: Build
+        run: npm run e2e:build
+      - name: Test
+        run: npm run e2e -- ${{ matrix.projects }}
+      - name: Keep what went wrong
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-${{ strategy.job-index }}
+          path: playwright-report
+          retention-days: 7
+
+  # One name to require before main can move, whatever is added above.
+  ready:
+    name: Ready to go live
+    if: always()
+    needs: [site, pipeline, browsers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Everything passed
+        run: |
+          echo '${{ toJSON(needs) }}'
+          [ '${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}' = 'false' ]

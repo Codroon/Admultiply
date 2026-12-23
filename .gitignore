@@ -58,3 +58,8 @@ __pycache__/
 
 # Supabase CLI scratch
 supabase/.temp/
+
+# browser tests: the small videos they play are ours, and are kept
+!e2e/media/*
+/test-results/
+/playwright-report/

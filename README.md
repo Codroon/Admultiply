@@ -82,6 +82,24 @@ The waitlist is closed, so nothing is stored through `/api/waitlist` unless `WAI
 
 Feature branches → push to GitHub → PR → merge to `main` → Vercel auto-deploys. Do not push directly to `main`.
 
+## Checks
+
+Every push runs [checks.yml](.github/workflows/checks.yml) on GitHub: types, lint, the build, the pipeline's tests inside the image Railway builds, and the dashboard in Chrome, Edge, Android, Firefox, Firefox without video decoders, Safari and iPhone. A branch goes to `main` once **Ready to go live** is green, and not before.
+
+[live.yml](.github/workflows/live.yml) opens the real site after each release and once an hour. When something is wrong, GitHub emails the person who last changed that file.
+
+The same checks on a laptop:
+
+```bash
+npm run lint && npm run types && node scripts/check-house-rules.mjs
+npx playwright install firefox webkit   # once
+npm run e2e:build && npm run e2e        # needs no accounts, keys or tokens
+cd spike && python -m unittest test_videos test_monitor
+node scripts/check-live.mjs             # the live site, read only
+```
+
+`e2e:build` leaves a test build in `.next`. Run `npm run build` again before `npm start`.
+
 ## Docs
 
 | File | Contents |
