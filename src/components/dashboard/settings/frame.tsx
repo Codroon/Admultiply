@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { DashLink as Link } from "@/components/dashboard/dash-link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import {

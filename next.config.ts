@@ -5,6 +5,13 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname),
   },
+  experimental: {
+    // How long the browser keeps a page it fetched ahead of a press, in
+    // seconds. The default is 5 minutes, after which the first press waits
+    // again. Dashboard pages carry no data of their own, so an older copy is
+    // as good as a new one, and a deploy replaces them all.
+    staleTimes: { static: 1800 },
+  },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "images.unsplash.com" },

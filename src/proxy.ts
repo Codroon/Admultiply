@@ -84,11 +84,22 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  // Must be getUser, not getSession: it verifies with Supabase rather than
-  // trusting a cookie that anyone could have written.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  /* Never getSession: that trusts a cookie anyone could have written.
+
+     getClaims checks the token's signature here, with Supabase's public key,
+     and renews a token that has run out. getUser asks Supabase over the
+     network instead, which used to happen for every page and every call the
+     dashboard makes. The difference is a session ended somewhere else: its
+     token still reads as good until it runs out, an hour at most. That is
+     fine for a redirect, since the layouts and the API ask getUser before
+     they hand anything over.
+
+     It is not fine for the login page, which sends signed in people away: the
+     dashboard would send them straight back. Nor for the admin. Both ask. */
+  const certain = onAdminHost || AUTH_PAGES.some((p) => path.startsWith(p));
+  const user = certain
+    ? (await supabase.auth.getUser()).data.user
+    : ((await supabase.auth.getClaims()).data?.claims ?? null);
 
   const finish = (response: NextResponse) => {
     pending.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
@@ -147,5 +158,5 @@ export async function proxy(request: NextRequest) {
 export const config = {
   // Everything except static assets and image files. The negative lookahead is
   // what keeps this off the hot path for the hundreds of chunks a page pulls.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\.(?:svg|png|jpg|jpeg|gif|webp|mp4)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\.(?:svg|png|jpg|jpeg|gif|webp|mp4|m4a)$).*)"],
 };

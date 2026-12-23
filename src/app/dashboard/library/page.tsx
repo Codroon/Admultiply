@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { DashLink as Link } from "@/components/dashboard/dash-link";
 import { Loader2, Plus, UploadCloud, VideoOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { DashLink as Link } from "@/components/dashboard/dash-link";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   ArrowUpRight,
