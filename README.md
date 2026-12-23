@@ -94,7 +94,7 @@ The same checks on a laptop:
 npm run lint && npm run types && node scripts/check-house-rules.mjs
 npx playwright install firefox webkit   # once
 npm run e2e:build && npm run e2e        # needs no accounts, keys or tokens
-cd spike && python -m unittest test_videos test_monitor
+cd spike && python -m unittest test_videos test_web test_monitor
 node scripts/check-live.mjs             # the live site, read only
 ```
 

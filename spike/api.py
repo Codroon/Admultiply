@@ -1023,7 +1023,9 @@ async def refuse_early(request: Request, call_next):
     this, somebody with no login could make the server receive 500 MB only to
     be told no, as many times as they liked.
     """
-    if request.method == "POST" and request.url.path.rstrip("/") == "/jobs":
+    # The path as it was asked for. `request.url` is put together from the Host
+    # header, which is whatever the caller cares to write there.
+    if request.method == "POST" and request.scope["path"].rstrip("/") == "/jobs":
         if store is None or storage is None:
             return JSONResponse(
                 {"detail": "AdMultiply is not available right now. Please try again shortly."},
