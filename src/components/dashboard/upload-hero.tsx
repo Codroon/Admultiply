@@ -9,11 +9,13 @@ import { UploadConfirm } from "./upload-confirm";
 
 const ACCEPTED = ["video/mp4", "video/quicktime", "video/x-msvideo"];
 const MAX_SECONDS = 95; // spec: 90 seconds (+ small grace)
+const PROBE_MS = 8000;
 
 type Picked = {
   file: File;
   /** Kept alive so the confirm step can show the video, not just its name. */
   url: string;
+  /** 0 when this browser cannot open the file. The pipeline measures it. */
   duration: number;
   width: number;
   height: number;
@@ -68,12 +70,23 @@ export function UploadHero({
       setError("That format isn't supported. Please upload an MP4, MOV or AVI.");
       return;
     }
-    // Read the real metadata from the user's file via an off-screen video element.
+    /* Read the length and the shape from the file, if this browser can.
+
+       It often cannot, and that says nothing about the video: no browser opens
+       an AVI, and a phone's HEVC recording opens on that phone and not on many
+       laptops. Those used to be turned away here with "We couldn't read that
+       file", though the pipeline reads them all. Now they go ahead without a
+       preview. The pipeline does the same checks on what arrives, and a file
+       it refuses costs no token. */
     const url = URL.createObjectURL(file);
     const probe = document.createElement("video");
     probe.preload = "metadata";
-    probe.onloadedmetadata = () => {
-      const { duration, videoWidth, videoHeight } = probe;
+    probe.muted = true;
+    let settled = false;
+    const settle = (duration: number, videoWidth: number, videoHeight: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(patience);
       if (duration > MAX_SECONDS) {
         URL.revokeObjectURL(url);
         setError(
@@ -85,10 +98,14 @@ export function UploadHero({
       previewUrl.current = url;
       setPicked({ file, url, duration, width: videoWidth, height: videoHeight });
     };
-    probe.onerror = () => {
-      URL.revokeObjectURL(url);
-      setError("We couldn't read that file. Try a different video.");
-    };
+    const patience = setTimeout(() => settle(0, 0, 0), PROBE_MS);
+    probe.onloadedmetadata = () =>
+      settle(
+        Number.isFinite(probe.duration) ? probe.duration : 0,
+        probe.videoWidth,
+        probe.videoHeight
+      );
+    probe.onerror = () => settle(0, 0, 0);
     probe.src = url;
   };
 
@@ -102,7 +119,7 @@ export function UploadHero({
     }
     const res = startJob(
       picked.file,
-      { duration: fmtDuration(picked.duration) },
+      { duration: picked.duration ? fmtDuration(picked.duration) : "" },
       { captions: hd && captions }
     );
     if (res === "ok") {

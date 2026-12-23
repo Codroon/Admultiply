@@ -1,6 +1,7 @@
 "use client";
 
-import { Captions, Coins, Lock } from "lucide-react";
+import { useState } from "react";
+import { Captions, Coins, Film, Lock } from "lucide-react";
 import { buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -49,7 +50,14 @@ export function UploadConfirm({
   fmtSize: (b: number) => string;
   tokens: number;
 }) {
+  // A width of 0 is a file this browser cannot show. It can still be cut.
+  const [unseen, setUnseen] = useState(picked.width === 0);
   const portrait = picked.height > picked.width;
+  const facts = [
+    picked.duration > 0 && fmtDuration(picked.duration),
+    picked.width > 0 && `${picked.width}×${picked.height}`,
+    fmtSize(picked.file.size),
+  ].filter(Boolean);
   const noTokens = tokens <= 0;
 
   return (
@@ -74,25 +82,34 @@ export function UploadConfirm({
         >
           <div
             className={`overflow-hidden rounded-lg bg-black ring-1 ring-black/10 dark:ring-white/10 ${
-              portrait ? "aspect-[9/16]" : "aspect-video"
+              unseen ? "aspect-square sm:aspect-video" : portrait ? "aspect-[9/16]" : "aspect-video"
             }`}
           >
-            <video
-              src={picked.url}
-              muted
-              playsInline
-              loop
-              autoPlay
-              className="h-full w-full object-cover"
-            />
+            {unseen ? (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-white/75">
+                <Film size={22} strokeWidth={1.6} className="shrink-0" aria-hidden />
+                <span className="text-[11px] leading-snug">
+                  No preview in this browser. Your video can still be used.
+                </span>
+              </div>
+            ) : (
+              <video
+                src={picked.url}
+                muted
+                playsInline
+                loop
+                autoPlay
+                onError={() => setUnseen(true)}
+                className="h-full w-full object-cover"
+              />
+            )}
           </div>
         </div>
 
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-bold">{picked.file.name}</p>
           <p className="mt-1 text-xs text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-            {fmtDuration(picked.duration)} · {picked.width}×{picked.height} ·{" "}
-            {fmtSize(picked.file.size)}
+            {facts.join(" · ")}
           </p>
 
           <p className="mt-3 text-sm text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
