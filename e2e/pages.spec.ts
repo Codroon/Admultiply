@@ -44,6 +44,15 @@ for (const path of ["/", "/pricing", "/login", "/terms", "/privacy", "/refund-po
   });
 }
 
+test("the footer says who built the site", async ({ page }) => {
+  await page.goto("/pricing");
+  const maker = page.locator("footer").getByRole("link", { name: "Codroon" });
+  await maker.scrollIntoViewIfNeeded();
+  await expect(maker).toBeVisible();
+  await expect(maker).toHaveAttribute("href", "https://codroon.com");
+  await expect(maker).toHaveAttribute("target", "_blank");
+});
+
 /* Only on Cloudflare, where each of these has gone wrong once: every visit
    made the page again, and browsers were told to keep it for a month. */
 test("pages are ready made, and browsers ask for them again", async ({ request }) => {

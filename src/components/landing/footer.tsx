@@ -115,9 +115,22 @@ export function Footer() {
         </div>
 
         <div
-          className={`mt-12 flex flex-col items-start justify-between gap-2 border-t border-black/[0.08] pt-6 text-[13px] dark:border-white/[0.08] sm:flex-row sm:items-center ${muted}`}
+          className={`mt-12 flex flex-col items-start justify-between gap-2 border-t border-black/[0.08] pt-6 text-[13px] dark:border-white/[0.08] sm:flex-row sm:flex-wrap sm:items-center ${muted}`}
         >
-          <span>© {new Date().getFullYear()} AdMultiply. All rights reserved.</span>
+          <span>
+            © {new Date().getFullYear()} AdMultiply. All rights reserved.{" "}
+            <span className="whitespace-nowrap">
+              Powered by{" "}
+              <a
+                href="https://codroon.com"
+                target="_blank"
+                rel="noopener"
+                className="font-medium underline underline-offset-2 transition-colors hover:text-[var(--color-ink)] dark:hover:text-white"
+              >
+                Codroon
+              </a>
+            </span>
+          </span>
           <span>Cuts sized for TikTok, Reels and Shorts.</span>
         </div>
       </motion.div>
