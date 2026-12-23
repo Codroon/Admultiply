@@ -30,6 +30,7 @@ import { MAX_REFINES, REFINE_INTENTS } from "@/lib/refine";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/toast";
+import { playsMp4 } from "@/lib/can-play";
 
 export type Stage = "queued" | "analyzing" | "planning" | "rendering" | "ready" | "failed";
 
@@ -48,6 +49,9 @@ export type VariationVersion = {
       include it, because the pipeline never makes that link for Free. */
   downloadHd?: string | null;
   downloadPreview?: string | null;
+  /** The word across the middle is part of the video file. False for the
+      clean copy, and for cuts made before the file carried it. */
+  marked?: boolean;
 };
 
 export type Variation = {
@@ -62,6 +66,7 @@ export type Variation = {
   downloaded: boolean;
   downloadHd?: string | null;
   downloadPreview?: string | null;
+  marked?: boolean;
   versions: VariationVersion[];
   /** Index into versions. */
   active: number;
@@ -122,6 +127,10 @@ type Ctx = State & {
   refine: (jobId: string, variationId: string, intent: string, note: string) => void;
   /** Switch which version of a variation is live. */
   setVersion: (jobId: string, variationId: string, n: number) => void;
+  /** A link to the live version of a cut in a format every browser plays.
+      The first time, the pipeline makes the file, which takes seconds. Left
+      out when there is no pipeline to ask. */
+  openCopy?: (jobId: string, variationId: string) => Promise<string>;
   markPreviewPlayed: () => void;
   setPlan: (p: PlanId) => void;
   resetDemo: () => void;
@@ -175,6 +184,7 @@ type ApiVersion = {
   instruction: string | null;
   download_hd?: string | null;
   download_preview?: string | null;
+  marked?: boolean;
 };
 
 type ApiVariation = {
@@ -192,6 +202,7 @@ type ApiVariation = {
   refine_error?: string | null;
   download_hd?: string | null;
   download_preview?: string | null;
+  marked?: boolean;
 };
 
 type ApiJob = {
@@ -386,6 +397,7 @@ function fromApi(job: Job, api: ApiJob, downloaded?: ReadonlySet<string>): Job {
         downloaded: prev?.downloaded || (downloaded?.has(d.id) ?? false),
         downloadHd: d.download_hd ? absolute(d.download_hd) : null,
         downloadPreview: d.download_preview ? absolute(d.download_preview) : null,
+        marked: Boolean(d.marked),
         versions: (d.versions ?? []).map((v) => {
           const was = prev?.versions.find((x) => x.n === v.n);
           return {
@@ -398,6 +410,7 @@ function fromApi(job: Job, api: ApiJob, downloaded?: ReadonlySet<string>): Job {
             instruction: v.instruction,
             downloadHd: v.download_hd ? absolute(v.download_hd) : null,
             downloadPreview: v.download_preview ? absolute(v.download_preview) : null,
+            marked: Boolean(v.marked),
           };
         }),
         active: d.active ?? 0,
@@ -845,7 +858,13 @@ export function DashboardProvider({
       // decision, read from the account and not from anything sent here.
       body.append("captions", String(Boolean(opts.captions)));
 
-      pipeline("/jobs", { method: "POST", body })
+      playsMp4()
+        .then((yes) => {
+          // Told now, the pipeline has the other format waiting when each
+          // cut is done, and this browser shows them as fast as any other.
+          if (!yes) body.append("open_copy", "true");
+          return pipeline("/jobs", { method: "POST", body });
+        })
         .then(async (res) => {
           if (!res.ok) {
             throw new Error(
@@ -1133,6 +1152,7 @@ export function DashboardProvider({
         blurb: picked.logline,
         downloadHd: picked.downloadHd ?? null,
         downloadPreview: picked.downloadPreview ?? null,
+        marked: picked.marked ?? false,
       });
 
       if (LIVE) {
@@ -1143,6 +1163,38 @@ export function DashboardProvider({
     },
     [state.jobs, patchVariation]
   );
+
+  const openLinks = useRef(new Map<string, Promise<string>>());
+  const openCopy = useCallback(
+    (jobId: string, variationId: string): Promise<string> => {
+      const job = state.jobs.find((j) => j.id === jobId);
+      const index = job?.variations.findIndex((v) => v.id === variationId) ?? -1;
+      const v = index >= 0 ? job!.variations[index] : undefined;
+      if (!v) return Promise.reject(new Error("no such cut"));
+      const n = v.versions[v.active]?.n ?? 1;
+      // The plan is part of the name: after an upgrade it is another file.
+      const key = `${jobId}/${index}/${n}/${state.plan}`;
+      const known = openLinks.current.get(key);
+      if (known) return known;
+      const asked = pipeline(`/jobs/${jobId}/variations/${index}/open/${n}`, { method: "POST" })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`open copy: ${res.status}`);
+          return absolute(((await res.json()) as { url: string }).url);
+        })
+        .catch((e: unknown) => {
+          openLinks.current.delete(key);
+          throw e;
+        });
+      openLinks.current.set(key, asked);
+      return asked;
+    },
+    [state.jobs, state.plan]
+  );
+
+  // Found out early, so the answer is there before the first video is.
+  useEffect(() => {
+    if (LIVE) void playsMp4();
+  }, []);
 
   const markPreviewPlayed = useCallback(
     () => setState((s) => (s.previewPlayed ? s : { ...s, previewPlayed: true })),
@@ -1187,6 +1239,7 @@ export function DashboardProvider({
         download,
         refine,
         setVersion,
+        openCopy: LIVE ? openCopy : undefined,
         markPreviewPlayed,
         setPlan,
         resetDemo,

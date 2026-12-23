@@ -47,12 +47,14 @@ export function ProcessingView({
   job,
   hd,
   onPlay,
+  onOpenCopy,
   tall = false,
 }: {
   job: Job;
   /** Whether finished cuts play clean or with the watermark over them. */
   hd: boolean;
   onPlay?: () => void;
+  onOpenCopy?: (variationId: string) => Promise<string>;
   /** The source is known to be upright before its video has loaded. */
   tall?: boolean;
 }) {
@@ -60,6 +62,8 @@ export function ProcessingView({
      buries it in pillarbox, so the frame follows the footage, read off the
      element itself, since this is the only place that cares. */
   const [portrait, setPortrait] = useState(tall);
+  // Their own file, in a format this browser cannot show. The pipeline can.
+  const [unseen, setUnseen] = useState(false);
   const at = order.indexOf(job.stage);
   // Loglines arrive with the plan; before that the slots are genuinely unknown.
   const planned = job.variations.some((v) => v.blurb);
@@ -92,7 +96,7 @@ export function ProcessingView({
                 portrait ? "aspect-[9/16]" : "aspect-video"
               }`}
             >
-              {job.sourceUrl ? (
+              {job.sourceUrl && !unseen ? (
                 <video
                   src={job.sourceUrl}
                   muted
@@ -102,6 +106,7 @@ export function ProcessingView({
                   onLoadedMetadata={(e) =>
                     setPortrait(e.currentTarget.videoHeight > e.currentTarget.videoWidth)
                   }
+                  onError={() => setUnseen(true)}
                   className="h-full w-full object-cover"
                 />
               ) : job.sourcePoster ? (
@@ -228,6 +233,8 @@ export function ProcessingView({
                           src={v.src}
                           poster={v.poster}
                           watermarked={!hd}
+                          marked={v.marked}
+                          openCopy={onOpenCopy ? () => onOpenCopy(v.id) : undefined}
                           title={name}
                           onPlay={onPlay}
                           className="aspect-[9/16] w-full"

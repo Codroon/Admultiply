@@ -7,6 +7,13 @@ import { ProcessingView } from "./processing-view";
    screen itself is ProcessingView; this only fills in what the account knows:
    whether cuts play clean, and that a cut was watched. */
 export function ProcessingCard({ job }: { job: Job }) {
-  const { hd, markPreviewPlayed } = useDashboard();
-  return <ProcessingView job={job} hd={hd} onPlay={markPreviewPlayed} />;
+  const { hd, markPreviewPlayed, openCopy } = useDashboard();
+  return (
+    <ProcessingView
+      job={job}
+      hd={hd}
+      onPlay={markPreviewPlayed}
+      onOpenCopy={openCopy ? (id) => openCopy(job.id, id) : undefined}
+    />
+  );
 }

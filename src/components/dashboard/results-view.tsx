@@ -43,6 +43,8 @@ export type ResultsProps = {
   onUpgrade: () => void;
   onRefine?: (variationId: string, intent: string, note: string) => void;
   onVersion?: (variationId: string, n: number) => void;
+  /** Asked for when this browser cannot play a cut's MP4. */
+  onOpenCopy?: (variationId: string) => Promise<string>;
   /** The cut it opens on, counted from 0. Left out, the first. */
   pick?: number;
 };
@@ -67,6 +69,7 @@ function Inner({
   onUpgrade,
   onRefine,
   onVersion,
+  onOpenCopy,
   pick = 0,
 }: ResultsProps) {
   const [selected, setSelected] = useState(pick);
@@ -133,6 +136,8 @@ function Inner({
                 src={active.src}
                 poster={active.poster}
                 watermarked={!hd}
+                marked={active.marked}
+                openCopy={onOpenCopy ? () => onOpenCopy(active.id) : undefined}
                 duration={active.duration}
                 title={name}
                 onPlay={onPlay}

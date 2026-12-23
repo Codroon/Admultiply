@@ -18,7 +18,7 @@ export function ResultsSection({
   /** Show the button that takes all three cuts at once. */
   all?: boolean;
 }) {
-  const { hd, download, markPreviewPlayed, openUpgrade, refine, setVersion } = useDashboard();
+  const { hd, download, markPreviewPlayed, openUpgrade, refine, setVersion, openCopy } = useDashboard();
 
   const downloadAll = () => {
     if (!hd) {
@@ -45,6 +45,7 @@ export function ResultsSection({
       onUpgrade={openUpgrade}
       onRefine={(variationId, intent, text) => refine(job.id, variationId, intent, text)}
       onVersion={(variationId, n) => setVersion(job.id, variationId, n)}
+      onOpenCopy={openCopy ? (variationId) => openCopy(job.id, variationId) : undefined}
     />
   );
 }
