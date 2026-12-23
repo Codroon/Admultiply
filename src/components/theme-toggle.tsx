@@ -1,18 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
 import { Moon, Sun } from "lucide-react";
 import { motion } from "framer-motion";
 
 /* Light or dark in one press, for the admin. `resolvedTheme` and not `theme`,
    because until someone presses it the answer is "system", and the switch has
-   to show which of the two that is right now. */
+   to show which of the two that is right now. The server cannot know, so it
+   draws the light one and the browser corrects it once it has taken over. */
+const nothing = () => () => {};
+
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => setMounted(true), []);
+  const mounted = useSyncExternalStore(
+    nothing,
+    () => true,
+    () => false
+  );
 
   const isDark = mounted && resolvedTheme === "dark";
 

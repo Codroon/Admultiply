@@ -651,6 +651,9 @@ export function DashboardProvider({
             ? j.variations
             : j.variations.map((v) => ({ ...v, status: "ready" })),
         }));
+        // The server cannot read localStorage, so the first draw has to be
+        // without it, and this second one is the point and not an accident.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setState(saved);
       }
     } catch {}
