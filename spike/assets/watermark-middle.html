@@ -1,0 +1,26 @@
+<!doctype html>
+<!--
+  Source for watermark-middle.png, the wordmark across the middle of every
+  free plan video. watermark.png is the badge at the top; this is the one that
+  cannot be cropped out.
+
+  It is the same drawing the dashboard's player lays over a video
+  (src/components/ui/video-player.tsx): the word in Inter 800, white, half
+  see through, with a dark shadow so it still reads on a bright frame. Sized
+  for a 1080 wide frame, where the word is 76% of the width. Change one and
+  change the other, or the word will jump when a video starts to play.
+
+  To regenerate: open this file in Chrome at 100% zoom with a 1x display
+  scale, and screenshot the .wrap element with a transparent background
+  (Playwright: locator(".wrap").screenshot({ omitBackground: true })).
+-->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@800&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: transparent; }
+  .wrap { width: 881px; height: 167px; display: grid; place-items: center; opacity: 0.5;
+          filter: drop-shadow(0 5px 26px rgba(0,0,0,0.75)); }
+  svg { width: 821px; display: block; overflow: visible; }
+  text { font-family: Inter, sans-serif; }
+</style></head>
+<body><div class="wrap"><svg viewBox="0 0 100 13"><text x="50.9" y="10" text-anchor="middle" fill="#fff" font-size="11" font-weight="800" letter-spacing="1.8">ADMULTIPLY</text></svg></div></body></html>

@@ -2,11 +2,12 @@
 
     cd spike && PIPELINE_DEV=1 uvicorn api:app --port 8000 --reload
 
-    POST /jobs                                multipart: file, id?, captions?
+    POST /jobs                                multipart: file, id?, captions?, open_copy?
     GET  /jobs                                the caller's own jobs
     GET  /jobs/{id}                           stage, detail, slots, finished cuts
     POST /jobs/{id}/variations/{i}/refine     re-cut one variation (paid plans)
     POST /jobs/{id}/variations/{i}/version/{n}
+    POST /jobs/{id}/variations/{i}/open/{n}   the same cut, for browsers with no MP4
     GET  /refine-options
     GET  /health
 
@@ -62,6 +63,7 @@ import os
 import re
 import shutil
 import socket
+import tempfile
 import threading
 import time
 import traceback
@@ -82,7 +84,13 @@ from ffmpeg_tools import binary, probe, run as ffrun
 from monitor import Alerts, resend, watch
 from pipeline import Options, refine as pipeline_refine, run
 from plan import MAX_REFINES, REFINE_INTENTS
-from render import WATERMARK_IMAGE, RenderResult, make_preview
+from render import (
+    WATERMARK_IMAGE,
+    WATERMARK_MIDDLE_IMAGE,
+    RenderResult,
+    make_open_copy,
+    make_preview,
+)
 from storage import LocalStorage, R2Storage
 from store import LocalStore, StoreError, SupabaseStore, now_iso
 from understand import Brief
@@ -358,6 +366,9 @@ class Live:
             # Measured when the upload arrived. Carried so the library can
             # say how long the original was.
             "source_s": (row.get("state") or {}).get("source_s"),
+            # The browser that sent this cannot play an MP4, so each cut gets
+            # its open format copy as soon as it exists.
+            "open": bool((row.get("state") or {}).get("open")),
         }
 
     def snapshot(self) -> dict:
@@ -475,7 +486,69 @@ def _store_version(
         "hd_key": hd_key,
         "preview_key": preview_key,
         "poster_key": poster_key,
+        # The low res copy carries the wordmark across its middle. Cuts made
+        # before it did have no such line, and for those the player still
+        # draws the word itself.
+        "marked": True,
     }
+
+
+# --------------------------------------------------------------------------- #
+# The same cut in an open format
+# --------------------------------------------------------------------------- #
+
+# Made when a browser says it cannot play the MP4, and not before: nearly
+# everyone can, and they should not wait or pay for a copy they never use. Kept
+# next to the MP4 under the same name, so whether one exists is a question for
+# storage and nothing about it has to be written to the job.
+_open_slots = threading.BoundedSemaphore(2)
+_open_guard = threading.Lock()
+_open_locks: dict[str, threading.Lock] = {}
+_open_known: set[str] = set()
+
+
+def _watch_key(version: dict, hd: bool) -> str:
+    """The file a customer watches. This is where the plan is enforced."""
+    return version["hd_key"] if hd else version["preview_key"]
+
+
+def _open_copy(key: str) -> str:
+    """Where the open format copy of an MP4 is, making it if there is none.
+
+    Two people never make the same one: the second waits for the first and
+    is given what it made.
+    """
+    made = key.rsplit(".", 1)[0] + ".webm"
+    with _open_guard:
+        if made in _open_known:
+            return made
+        lock = _open_locks.setdefault(made, threading.Lock())
+    with lock:
+        with _open_guard:
+            if made in _open_known:
+                return made
+        if not storage.exists(made):
+            with _open_slots, tempfile.TemporaryDirectory(
+                prefix="open-", dir=JOBS_DIR, ignore_cleanup_errors=True
+            ) as folder:
+                clip = Path(folder) / "clip.mp4"
+                storage.fetch(key, clip)
+                storage.put(made, make_open_copy(clip, Path(folder) / "clip.webm"), "video/webm")
+        with _open_guard:
+            if len(_open_known) > 20000:
+                _open_known.clear()
+            _open_known.add(made)
+            _open_locks.pop(made, None)
+    return made
+
+
+def _open_copy_early(user_id: str, version: dict) -> None:
+    """Get one ready before it is asked for. Nothing depends on it: if this
+    fails, the copy is made when the player asks."""
+    try:
+        _open_copy(_watch_key(version, bool(_account(user_id).get("hd"))))
+    except Exception:  # noqa: BLE001 -- a head start, not a promise
+        log.exception("could not prepare an open format copy early")
 
 
 # --------------------------------------------------------------------------- #
@@ -502,14 +575,15 @@ def _present_version(version: dict, strategy: str, hd: bool) -> dict:
     """
     name = _SLUG.sub("-", (strategy or "micro-ad").lower()).strip("-") or "micro-ad"
     suffix = f"-v{version['n']}" if version.get("n", 1) > 1 else ""
-    watch_key = version["hd_key"] if hd else version["preview_key"]
     return {
         "n": version.get("n", 1),
         "title": version.get("title", ""),
         "logline": version.get("logline", ""),
         "duration_s": version.get("duration_s", 0),
         "instruction": version.get("instruction"),
-        "url": storage.url(watch_key),
+        "url": storage.url(_watch_key(version, hd)),
+        # The word across the middle is in the file already.
+        "marked": bool(version.get("marked")) and not hd,
         "poster": storage.url(version["poster_key"]) if version.get("poster_key") else "",
         "download_hd": (
             storage.url(version["hd_key"], download_as=f"{name}{suffix}.mp4") if hd else None
@@ -548,7 +622,7 @@ def _present_variation(variation: dict | None, hd: bool) -> dict | None:
         "refine_error": refine_error,
         # The top level mirrors the active version, which is what the player shows.
         **{k: versions[active][k] for k in (
-            "title", "logline", "duration_s", "url", "poster",
+            "title", "logline", "duration_s", "url", "poster", "marked",
             "download_hd", "download_preview",
         )},
     }
@@ -689,6 +763,8 @@ def _process(row: dict) -> None:
                 slots.append(None)
             slots[index] = entry
         save()
+        if live.state.get("open"):
+            threading.Thread(target=_open_copy_early, args=(user_id, version), daemon=True).start()
 
     try:
         suffix = Path(row.get("source_key") or "source.mp4").suffix or ".mp4"
@@ -823,7 +899,7 @@ def _readiness() -> dict[str, bool]:
         checks["ffmpeg"] = False
     checks["openai_key"] = bool(setting("OPENAI_API_KEY"))
     checks["twelvelabs_key"] = bool(setting("TWELVELABS_API_KEY"))
-    checks["watermark"] = WATERMARK_IMAGE.exists()
+    checks["watermark"] = WATERMARK_IMAGE.exists() and WATERMARK_MIDDLE_IMAGE.exists()
     try:
         test = JOBS_DIR / ".write-test"
         test.write_text("ok", encoding="utf-8")
@@ -1003,6 +1079,7 @@ def create_job(
     file: UploadFile = File(...),
     id: str = Form(""),
     captions: bool = Form(False),
+    open_copy: bool = Form(False),
     user: dict = Depends(current_user),
 ) -> dict:
     suffix = Path(file.filename or "upload.mp4").suffix.lower() or ".mp4"
@@ -1074,6 +1151,7 @@ def create_job(
             "stage": "queued",
             "detail": DETAIL["queued"],
             "source_s": round(info.duration, 1),
+            "open": open_copy,
         }
         try:
             storage.put(source_key, source, file.content_type or "video/mp4")
@@ -1242,6 +1320,29 @@ def set_active_version(
     return _present(
         row, _account(user["id"]), state={**(row.get("state") or {}), "variations": slots}
     )
+
+
+@app.post("/jobs/{job_id}/variations/{index}/open/{n}")
+def open_version(
+    job_id: str, index: int, n: int, user: dict = Depends(current_user)
+) -> dict:
+    """One version in the open format, for a browser that cannot play the MP4.
+
+    Answers when it is ready, which the first time takes several seconds. The
+    same plan rule as everywhere else: Free gets a copy of the low res,
+    watermarked file.
+    """
+    row, state = _owned(job_id, user)
+    variation = _variation_at(row, state, index)
+    version = next((v for v in variation.get("versions", []) if v.get("n") == n), None)
+    if version is None:
+        raise HTTPException(404, "No such version")
+    try:
+        made = _open_copy(_watch_key(version, bool(_account(user["id"]).get("hd"))))
+    except Exception:  # noqa: BLE001 -- storage or FFmpeg, the customer's answer is the same
+        log.exception("could not make an open format copy for job %s", job_id)
+        raise HTTPException(503, "We could not prepare that video. Please try again.") from None
+    return {"url": storage.url(made)}
 
 
 @app.get("/refine-options")

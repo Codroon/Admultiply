@@ -85,6 +85,14 @@ CAPTION_FONT = "Archivo Black"
 WATERMARK_IMAGE = Path(__file__).resolve().parent / "assets" / "watermark.png"
 WATERMARK_TOP = 44  # px from the top of the 1080x1920 frame
 
+# The second half of it: the wordmark across the middle, which nobody can crop
+# out. The dashboard's player used to draw this over the video, so a download
+# never had it and neither did a browser that drew the page differently. It is
+# in the file now. Same word, size and place as the player's own drawing; see
+# assets/watermark-middle.html.
+WATERMARK_MIDDLE_IMAGE = WATERMARK_IMAGE.with_name("watermark-middle.png")
+WATERMARK_MIDDLE_Y = 0.58  # where its centre sits, as a share of the height
+
 # What the Free plan receives: half the size each way, and the watermark.
 # "Low res" has to be something a customer can see, or it is not a reason to
 # pay for Free Plus+, and it has to stay good enough to judge the cut by,
@@ -93,6 +101,11 @@ WATERMARK_TOP = 44  # px from the top of the 1080x1920 frame
 PREVIEW_W = 540
 PREVIEW_H = 960
 PREVIEW_CRF = 26
+
+# The open format copy, for browsers with no H.264 or AAC decoder of their own.
+# See make_open_copy.
+OPEN_MAX_W = 720
+OPEN_CRF = 34
 
 
 def _preset() -> str:
@@ -553,15 +566,16 @@ def make_preview(master: Path) -> Path:
     customer who upgrades gets hi res, unwatermarked versions of everything
     they already made without anything being cut again.
 
-    The badge goes on at full size and the frame is scaled afterwards, so it
-    sits exactly where it does on the master and shrinks with the picture.
+    The badge at the top and the wordmark across the middle go on at full size
+    and the frame is scaled afterwards, so they shrink with the picture.
     Sound is copied, not encoded a second time.
 
     A missing badge is an error, never a quiet fallback: the only thing worse
     than failing this job is handing a Free customer an unmarked file.
     """
-    if not WATERMARK_IMAGE.exists():
-        raise RuntimeError(f"Watermark image is missing: {WATERMARK_IMAGE}")
+    for image in (WATERMARK_IMAGE, WATERMARK_MIDDLE_IMAGE):
+        if not image.exists():
+            raise RuntimeError(f"Watermark image is missing: {image}")
 
     out = master.with_name(f"{master.stem}__preview.mp4")
     threads = _ffmpeg_threads()
@@ -572,10 +586,12 @@ def make_preview(master: Path) -> Path:
     args += [
         "-i", str(master.resolve()),
         "-i", str(WATERMARK_IMAGE),
+        "-i", str(WATERMARK_MIDDLE_IMAGE),
         "-filter_complex",
         (
-            "[1:v]format=rgba[wmk];"
-            f"[0:v][wmk]overlay=x=(W-w)/2:y={WATERMARK_TOP}:format=auto,"
+            "[1:v]format=rgba[wmk];[2:v]format=rgba[mid];"
+            f"[0:v][wmk]overlay=x=(W-w)/2:y={WATERMARK_TOP}:format=auto[top];"
+            f"[top][mid]overlay=x=(W-w)/2:y=H*{WATERMARK_MIDDLE_Y}-h/2:format=auto,"
             f"scale={PREVIEW_W}:{PREVIEW_H}:flags=bicubic,setsar=1[v]"
         ),
         "-map", "[v]",
@@ -591,4 +607,37 @@ def make_preview(master: Path) -> Path:
         str(out.resolve()),
     ]
     run(args)
+    return out
+
+
+def make_open_copy(clip: Path, out: Path) -> Path:
+    """The same video as VP9 and Opus in a WebM file.
+
+    MP4 with H.264 and AAC plays on every phone, and in Chrome, Edge and
+    Safari. Those formats are patented though, so some browsers ship without a
+    decoder and borrow the system's. On a Linux laptop there may be none to
+    borrow: Firefox there showed our videos silent, or not at all. VP9 and
+    Opus are free to ship, so every browser that plays video carries them.
+
+    Only for watching on the page. A download stays an MP4, because that is
+    what the social platforms take.
+
+    `realtime` is the encoder's fast setting. On 20 seconds of video it takes
+    about four, where the default takes minutes, and at this size on a page
+    the difference cannot be seen.
+    """
+    threads = _ffmpeg_threads()
+    run([
+        binary("ffmpeg"), "-y", "-v", "error",
+        "-i", str(clip.resolve()),
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-vf", f"scale='min({OPEN_MAX_W},iw)':-2:flags=bicubic,setsar=1",
+        "-c:v", "libvpx-vp9",
+        "-deadline", "realtime", "-cpu-used", "7", "-row-mt", "1",
+        *(["-threads", str(threads)] if threads else []),
+        "-crf", str(OPEN_CRF), "-b:v", "0",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "libopus", "-b:a", "96k",
+        str(out.resolve()),
+    ])
     return out

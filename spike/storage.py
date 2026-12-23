@@ -7,7 +7,7 @@ R2, a private bucket, and nothing is public. A file is reached through a
 signed link that the API makes for the person who owns it, that works for a
 day, and that says in itself which one file it opens.
 
-Two implementations of the same four methods:
+Two implementations of the same methods:
 
     R2Storage     production. The S3 API that R2 speaks, through boto3.
     LocalStorage  a laptop with no bucket. Files in a folder, served by the
@@ -54,7 +54,14 @@ class R2Storage:
             region_name="auto",
             config=Config(
                 signature_version="s3v4",
-                retries={"max_attempts": 4, "mode": "standard"},
+                # A connection to storage that goes quiet is given up on and
+                # tried again. boto3 waits a full minute before it decides
+                # that, and on 17 December 2026 a customer's job sat still for
+                # exactly that long. Storage answers in well under a second,
+                # so these are generous.
+                connect_timeout=5,
+                read_timeout=15,
+                retries={"max_attempts": 5, "mode": "standard"},
                 # Newer boto3 adds a checksum header to every upload by
                 # default, which R2 does not accept on all operations. Only
                 # send one where the operation requires it.
@@ -101,6 +108,17 @@ class R2Storage:
             self._links[slot] = (now + LINK_REUSE_SECONDS, link)
         return link
 
+    def exists(self, key: str) -> bool:
+        from botocore.exceptions import ClientError
+
+        try:
+            self._client.head_object(Bucket=self.bucket, Key=key)
+            return True
+        except ClientError as e:
+            if e.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+                return False
+            raise
+
     def check(self) -> bool:
         try:
             self._client.head_bucket(Bucket=self.bucket)
@@ -133,6 +151,9 @@ class LocalStorage:
 
     def url(self, key: str, *, download_as: str | None = None) -> str:  # noqa: ARG002
         return f"{self.MOUNT}/{quote(key)}"
+
+    def exists(self, key: str) -> bool:
+        return self._path(key).is_file()
 
     def check(self) -> bool:
         return self.root.is_dir()
