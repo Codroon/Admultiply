@@ -1,0 +1,44 @@
+name: Safari on a Mac
+
+# Safari's engine again, this time on Apple's own system, where the video
+# decoders are the ones an iPhone has. On its own because GitHub has few Macs
+# and the wait for one can be long: it is worth knowing, and not worth holding
+# up a fix for. If the repository becomes private, a minute here counts as ten
+# of the free ones, and this is better run only on main.
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: Safari and iPhone on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Browser
+        run: npx playwright install webkit
+        timeout-minutes: 5
+      - name: Build
+        run: npm run e2e:build
+      - name: Test
+        run: npm run e2e -- --project=safari --project=iphone
+      - name: Keep what went wrong
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-mac
+          path: playwright-report
+          retention-days: 7

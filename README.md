@@ -84,7 +84,7 @@ Feature branches → push to GitHub → PR → merge to `main` → Vercel auto-d
 
 ## Checks
 
-Every push runs [checks.yml](.github/workflows/checks.yml) on GitHub: types, lint, the build, the pipeline's tests inside the image Railway builds, and the dashboard in Chrome, Edge, Android, Firefox, Firefox without video decoders, Safari and iPhone. A branch goes to `main` once **Ready to go live** is green, and not before.
+Every push runs [checks.yml](.github/workflows/checks.yml) on GitHub: types, lint, the build, the pipeline's tests inside the image Railway builds, and the dashboard in Chrome, Edge, Android, Firefox, Firefox without video decoders, Safari and iPhone. [mac.yml](.github/workflows/mac.yml) repeats the Safari ones on a Mac when GitHub has one free. A branch goes to `main` once **Ready to go live** is green, and not before.
 
 [live.yml](.github/workflows/live.yml) opens the real site after each release and once an hour. When something is wrong, GitHub emails the person who last changed that file.
 
