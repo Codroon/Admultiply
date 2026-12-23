@@ -5,7 +5,7 @@
    build on a laptop would upload that laptop's keys as part of the site. */
 
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 
 const found = readdirSync(".").filter((f) => /^\.env(\.|$)/.test(f) || /^\.dev\.vars/.test(f));
 if (found.length) {
@@ -13,5 +13,18 @@ if (found.length) {
   process.exit(1);
 }
 
-const { status } = spawnSync("npx opennextjs-cloudflare build", { stdio: "inherit", shell: true });
-process.exit(status ?? 1);
+const run = (command) => {
+  const { status } = spawnSync(`npx opennextjs-cloudflare ${command}`, { stdio: "inherit", shell: true });
+  if (status !== 0) process.exit(status ?? 1);
+};
+
+run("build");
+
+/* Puts the pages that are already made next to the images, where the site
+   looks for them. Without it nothing breaks, it only gets slow: every visit
+   makes the page again. So it is checked. */
+run("populateCache local");
+if (!existsSync(".open-next/assets/cdn-cgi/_next_cache")) {
+  console.error("The ready made pages are missing from .open-next/assets.");
+  process.exit(1);
+}

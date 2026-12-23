@@ -102,7 +102,19 @@ node scripts/check-live.mjs             # the live site, read only
 
 ## Cloudflare
 
-The site can also be packed for Cloudflare Workers: [wrangler.jsonc](wrangler.jsonc), [open-next.config.ts](open-next.config.ts) and the folder [cloudflare/](cloudflare). `npm run cf:build` refuses to run where there are `.env` files, because they would become part of what is uploaded. GitHub's checks run the browser tests on Cloudflare's own engine as well.
+The site can also be packed for Cloudflare Workers. One build, two parts:
+
+| Part | Runs | Answers |
+|---|---|---|
+| `admultiply` ([wrangler.jsonc](wrangler.jsonc), [cloudflare/front.ts](cloudflare/front.ts)) | near the visitor | public pages and files. Has no secrets |
+| `admultiply-server` ([cloudflare/server.jsonc](cloudflare/server.jsonc), [cloudflare/server.ts](cloudflare/server.ts)) | near the database | the dashboard, the admin, the API and the daily job. Only the first part can call it |
+
+- `npm run cf:build` makes it. It refuses to run where there are `.env` files, because they would become part of what is uploaded.
+- `npm run cf:start` runs both parts on this computer.
+- `npm run cf:deploy` uploads the server first, then the front.
+- A new public page works without doing anything. Add it to the list in `front.ts` to have it answered near the visitor.
+
+GitHub's checks run the browser tests on Cloudflare's own engine as well.
 
 ## Docs
 

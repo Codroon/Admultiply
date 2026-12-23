@@ -1,0 +1,31 @@
+/* The part of the website next to the database. See wrangler.jsonc for the
+   other one.
+
+   Secrets are not here and never should be: they are kept on the Worker
+   itself (npx wrangler secret put NAME -c cloudflare/server.jsonc). It needs
+   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, STRIPE_SECRET_KEY and
+   STRIPE_WEBHOOK_SECRET. */
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "admultiply-server",
+  "main": "server.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "keep_names": false,
+
+  "assets": { "directory": "../.open-next/assets", "binding": "ASSETS" },
+  "images": { "binding": "IMAGES" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "admultiply-server" }],
+
+  // Where the database is. A dashboard page asks it several times.
+  "placement": { "region": "aws:us-east-1" },
+
+  // Once a day, see cloudflare/server.ts.
+  "triggers": { "crons": ["0 7 * * *"] },
+
+  "observability": { "enabled": true },
+
+  // Only the other part may call it.
+  "workers_dev": false,
+  "preview_urls": false
+}

@@ -1,4 +1,6 @@
-/* What Cloudflare runs: the site, and one daily job.
+/* The part of the site that sits next to the database: the dashboard, the
+   admin, the API, and one daily job. Set up in cloudflare/server.jsonc.
+   Visitors reach it through cloudflare/front.ts, never directly.
 
    The site is made by `npm run cf:build`, so the import below does not exist
    until then. */
@@ -10,7 +12,7 @@ import site from "../.open-next/worker.js";
 
 type Context = { waitUntil(work: Promise<unknown>): void; passThroughOnException(): void };
 
-const worker = {
+const server = {
   fetch: site.fetch,
 
   /* Free Supabase projects go to sleep after a week without a visit. This is
@@ -21,4 +23,4 @@ const worker = {
   },
 };
 
-export default worker;
+export default server;

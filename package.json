@@ -12,7 +12,8 @@
     "e2e:build": "node e2e/build.mjs",
     "e2e": "playwright test",
     "cf:build": "node cloudflare/build.mjs",
-    "cf:start": "wrangler dev --port 3100 --ip 127.0.0.1"
+    "cf:start": "wrangler dev -c wrangler.jsonc -c cloudflare/server.jsonc --port 3100 --ip 127.0.0.1",
+    "cf:deploy": "wrangler deploy -c cloudflare/server.jsonc && wrangler deploy -c wrangler.jsonc"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
