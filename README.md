@@ -18,7 +18,7 @@ AI video repurposing platform: upload **one winning video ad** (60–120s) and A
 | **User dashboard** (`/dashboard`, noindex) | **Two modes, one contract.** With `NEXT_PUBLIC_PIPELINE_URL` set it uploads to the real pipeline API — live stage stepper, slots named as planning finishes, clips revealed as each render lands, captions toggle gated to paid plans. Without it, a simulated demo so the deployed site works with no backend. Workspace (greeting hero, showcase marquee, upload with real file metadata), simulated pipeline (4-stage stepper with live narration, progressive 3-slot reveal), results (watermark preview vs tier-gated HD downloads → contextual upgrade modal), library grouped by source ad, billing (6-plan grid + usage meter), settings (incl. demo-only plan switcher). |
 | **AI pipeline** (`spike/`) | **Validated on four real client ads.** Upload → TwelveLabs (what's seen) + Whisper (what's said) → two-pass planner (understand the ad, then compose one storyline per angle from its moments) → FFmpeg. Three distinct 12–22s vertical cuts in ~40s, ~$0.07 per video with visual analysis, under a cent without. Distinctness guardrails enforced in code. `spike/api.py` is the production API in miniature; `spike/README.md` is the handover doc. |
 | **Admin dashboard** (`/admin`, noindex) | Six screens on the same mocked-contract pattern: **Overview** (pulse, conditional alerts, 14-day throughput, system health, queue), **Users** (search/filter, drawer with append-only token ledger + audit-trailed adjustments, suspend), **Jobs** (pipeline triage — stage timeline, classified errors, retry, token refund), **AI Usage & Cost** (spend per provider, cost-per-video vs the $0.15 baseline, token movement, free-tier burn, **flywheel win-rates**), **Billing** (MRR/ARPU/conversion + Stripe deep-links, no rebuilt ledger), **Waitlist** (live Supabase data + CSV export). ⌘K command palette. Sample data is deterministic and fully reconciled — every figure derives from generated rows. |
-| **Domain & deploy** | `admultiply.io` via GoDaddy DNS → Vercel. GitHub → Vercel auto-deploy on merge to `main`. |
+| **Domain & deploy** | `admultiply.io`, DNS and hosting on Cloudflare, see [Cloudflare](#cloudflare). The video pipeline is on Railway. |
 | **Design system** | Brand tokens (orange scale, Inter, light/dark), ui primitives in `src/components/ui/`, shared plan data in `src/lib/plans.ts`. |
 
 ### 🔜 Remaining (path to launch)
@@ -80,13 +80,13 @@ The waitlist is closed, so nothing is stored through `/api/waitlist` unless `WAI
 
 ## Workflow
 
-Feature branches → push to GitHub → PR → merge to `main` → Vercel auto-deploys. Do not push directly to `main`.
+Feature branch, push to GitHub, checks green, then `main`. Once the checks pass on `main` as well, [release.yml](.github/workflows/release.yml) puts it live on Cloudflare.
 
 ## Checks
 
 Every push runs [checks.yml](.github/workflows/checks.yml) on GitHub: types, lint, the build, the pipeline's tests inside the image Railway builds, and the dashboard in Chrome, Edge, Android, Firefox, Firefox without video decoders, Safari and iPhone. [mac.yml](.github/workflows/mac.yml) repeats the Safari ones on a Mac when GitHub has one free. A branch goes to `main` once **Ready to go live** is green, and not before.
 
-[live.yml](.github/workflows/live.yml) opens the real site after each release and once an hour. When something is wrong, GitHub emails the person who last changed that file.
+[live.yml](.github/workflows/live.yml) opens the real site once an hour, and [release.yml](.github/workflows/release.yml) after each release. When something is wrong, GitHub emails the person who last changed that file.
 
 The same checks on a laptop:
 
@@ -102,7 +102,7 @@ node scripts/check-live.mjs             # the live site, read only
 
 ## Cloudflare
 
-The site can also be packed for Cloudflare Workers. One build, two parts:
+The site runs on Cloudflare Workers. One build, two parts:
 
 | Part | Runs | Answers |
 |---|---|---|
@@ -115,6 +115,15 @@ The site can also be packed for Cloudflare Workers. One build, two parts:
 - A new public page works without doing anything. Add it to the list in `front.ts` to have it answered near the visitor.
 
 GitHub's checks run the browser tests on Cloudflare's own engine as well.
+
+**What GitHub needs to release by itself** (repository Settings, Secrets and variables, Actions). Until it has them, `release.yml` says so and does nothing.
+
+| Kind | Names |
+|---|---|
+| Secrets | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| Variables | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_PIPELINE_URL` |
+
+**Going back to Vercel.** The DNS records still point there, and Cloudflare stands in front of them. Removing the three routes from the Worker `admultiply` hands the main address and www back at once. The admin address also needs its DNS record set to "DNS only".
 
 ## Docs
 

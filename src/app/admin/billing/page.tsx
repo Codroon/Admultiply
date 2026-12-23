@@ -203,7 +203,7 @@ export default function BillingPage() {
         <EmptyState
           icon={<CreditCard size={20} />}
           title="Stripe is not connected"
-          detail="The website has no Stripe key, so there is nothing to show. Add STRIPE_SECRET_KEY on Vercel."
+          detail="The website has no Stripe key, so there is nothing to show. Add STRIPE_SECRET_KEY on Cloudflare."
         />
       </Panel>
     );

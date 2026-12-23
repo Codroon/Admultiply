@@ -39,6 +39,12 @@ const CHECKS = [
         : `answered ${res.status} instead of sending them to the login`,
   },
   {
+    name: "www goes to the main address",
+    url: "https://www.admultiply.io/pricing",
+    test: (res) =>
+      res.headers.get("location") === `${SITE}/pricing` ? "" : `answered ${res.status} instead of sending them on`,
+  },
+  {
     name: "the video pipeline is healthy",
     url: "https://api.admultiply.io/health",
     test: (res, body) => {

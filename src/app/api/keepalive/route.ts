@@ -8,7 +8,7 @@ import { createClient } from "@supabase/supabase-js";
  * waitlist form on the live site starts returning 500, and nobody finds out
  * until someone tries to sign up. That is exactly what happened here.
  *
- * One cheap read a day is enough to prevent it. vercel.json schedules this.
+ * One cheap read a day is enough to prevent it. cloudflare/server.ts does it.
  * It stops being necessary on a paid Supabase plan, and is harmless there.
  */
 

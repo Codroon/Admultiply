@@ -144,9 +144,8 @@ function ShellInner({ children }: { children: ReactNode }) {
       href: supabaseRef ? `https://supabase.com/dashboard/project/${supabaseRef}` : "https://supabase.com/dashboard",
     },
     { label: "Railway", href: "https://railway.com/dashboard" },
-    { label: "Cloudflare R2", href: "https://dash.cloudflare.com" },
+    { label: "Cloudflare", href: "https://dash.cloudflare.com" },
     { label: "Resend", href: "https://resend.com/emails" },
-    { label: "Vercel", href: "https://vercel.com/dashboard" },
   ];
 
   const navList = (

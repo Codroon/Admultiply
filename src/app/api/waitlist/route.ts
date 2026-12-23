@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
-/* Waitlist storage. Requires two env vars (server-only, set in Vercel):
+/* Waitlist storage. Requires two env vars (server-only, set in Cloudflare):
    SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
    Table: waitlist, see docs/backend-mvp-plan.md checklist.
 

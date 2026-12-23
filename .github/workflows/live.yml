@@ -1,11 +1,10 @@
 name: Live site
 
-# Looks at the real site the way a visitor would: after each release, and
-# once an hour. When something is wrong the run fails, and GitHub emails
-# whoever looks after it. That email does not go through our own sending
+# Looks at the real site the way a visitor would, once an hour. release.yml
+# does the same after each release. When something is wrong the run fails, and
+# GitHub emails whoever looks after it. That email does not go through our own sending
 # service, so it still arrives when that service is what broke.
 on:
-  deployment_status:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -16,8 +15,6 @@ permissions:
 jobs:
   look:
     name: Look at the live site
-    # A release reports several steps. Only a finished one is worth a look.
-    if: github.event_name != 'deployment_status' || (github.event.deployment_status.state == 'success' && startsWith(github.event.deployment.environment, 'Production'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

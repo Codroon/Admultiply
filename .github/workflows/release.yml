@@ -1,0 +1,68 @@
+name: Release
+
+# Puts main live on Cloudflare, once Checks has passed on it and only then.
+# Checks runs on every branch and holds no keys. This one does, so it never
+# runs for a branch or for a pull request.
+on:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One at a time, and never stopped halfway: the site is two parts, and they
+# have to match.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Put it live
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      # Whether GitHub has been given the keys yet. Without them this says so
+      # and stops, rather than failing on every release.
+      READY: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && vars.NEXT_PUBLIC_SUPABASE_URL != '' }}
+    steps:
+      - name: No keys yet
+        if: env.READY != 'true'
+        run: echo "::notice::Not released. GitHub has no Cloudflare key yet, see Cloudflare in the README."
+      - uses: actions/checkout@v7
+        if: env.READY == 'true'
+        with:
+          # Exactly what was checked, not whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v7
+        if: env.READY == 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        if: env.READY == 'true'
+      - name: Build
+        if: env.READY == 'true'
+        run: npm run cf:build
+        env:
+          # Public: all three are in the page every visitor gets.
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_PIPELINE_URL: ${{ vars.NEXT_PUBLIC_PIPELINE_URL }}
+      - name: Upload
+        if: env.READY == 'true'
+        run: npm run cf:deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+      - name: Look at the live site
+        if: env.READY == 'true'
+        run: sleep 20 && node scripts/check-live.mjs

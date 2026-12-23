@@ -24,6 +24,19 @@
 
   "observability": { "enabled": true },
 
-  // A test address for now. The real ones are added when the site moves.
-  "workers_dev": true
+  // The admin's address, see src/middleware.ts. The same in both parts.
+  "vars": { "ADMIN_HOST": "admin.admultiply.io" },
+
+  // These stand in front of whatever the DNS records say, so taking a line
+  // out hands that address back to where its record points. api. is not here:
+  // that is the video server, on Railway.
+  "routes": [
+    { "pattern": "admultiply.io/*", "zone_name": "admultiply.io" },
+    { "pattern": "www.admultiply.io/*", "zone_name": "admultiply.io" },
+    { "pattern": "admin.admultiply.io/*", "zone_name": "admultiply.io" }
+  ],
+
+  // Only on its own addresses.
+  "workers_dev": false,
+  "preview_urls": false
 }

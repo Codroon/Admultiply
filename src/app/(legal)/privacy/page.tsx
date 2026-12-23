@@ -22,8 +22,8 @@ export const metadata: Metadata = {
    - "Who we share it with" names every outside service that touches personal
      data. Adding one (analytics and error monitoring are planned) means
      adding it here first. Cloudflare was added on 7 December 2026, when the
-     videos moved from Railway's own disk to Cloudflare R2, and it now also
-     sits in front of the website.
+     videos moved from Railway's own disk to Cloudflare R2, and it has
+     hosted the website since 24 December 2026, in place of Vercel.
    - "What we collect" gained Product feedback on 16 December 2026. A post is
      shown to every signed in customer without the author's name, and a file
      attached to it opens only for its author and for staff (see
@@ -165,9 +165,8 @@ const SECTIONS: LegalSection[] = [
         <Facts
           rows={[
             ["Supabase", "Stores account details and product feedback, and signs you in."],
-            ["Vercel", "Hosts the website."],
             ["Railway", "Runs the video processing."],
-            ["Cloudflare", "Stores your uploads and micro ads, and protects the website."],
+            ["Cloudflare", "Hosts and protects the website, and stores your uploads and micro ads."],
             ["TwelveLabs", "Analyses what is shown in your video."],
             ["OpenAI", "Transcribes the audio of your video and helps plan the cuts."],
             ["Resend", "Sends our emails."],
@@ -339,7 +338,7 @@ export default function PrivacyPage() {
     <LegalPage
       path="/privacy"
       title="Privacy Policy"
-      updated="22 December 2026"
+      updated="24 December 2026"
       intro={
         <p>
           This policy explains what personal data {COMPANY.legalName} collects,

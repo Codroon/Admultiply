@@ -25,6 +25,9 @@
 
   "observability": { "enabled": true },
 
+  // The admin's address, see src/middleware.ts. The same in both parts.
+  "vars": { "ADMIN_HOST": "admin.admultiply.io" },
+
   // Only the other part may call it.
   "workers_dev": false,
   "preview_urls": false
