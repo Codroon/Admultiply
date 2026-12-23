@@ -125,6 +125,12 @@ GitHub's checks run the browser tests on Cloudflare's own engine as well.
 
 **Going back to Vercel.** The DNS records still point there, and Cloudflare stands in front of them. Removing the three routes from the Worker `admultiply` hands the main address and www back at once. The admin address also needs its DNS record set to "DNS only".
 
+## Payments
+
+`/dashboard/checkout/<plan>` is our own payment page. The form on it is Stripe's, in a frame of Stripe's, so card numbers never reach us. Stripe is the seller (Managed Payments): it adds, collects and pays VAT and sales tax. Without `STRIPE_PUBLISHABLE_KEY`, or with one from the other mode, paying goes through Stripe's own page instead. Changing or cancelling a plan is done in Stripe's portal.
+
+Only [the webhook](src/app/api/stripe/webhook/route.ts) ever changes a plan. `node scripts/stripe-setup.mjs` makes the plans and the portal in whichever mode its key belongs to, and is safe to run again.
+
 ## Docs
 
 | File | Contents |

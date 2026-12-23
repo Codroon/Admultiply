@@ -3,8 +3,9 @@
 
    Secrets are not here and never should be: they are kept on the Worker
    itself (npx wrangler secret put NAME -c cloudflare/server.jsonc). It needs
-   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, STRIPE_SECRET_KEY and
-   STRIPE_WEBHOOK_SECRET. */
+   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, STRIPE_SECRET_KEY,
+   STRIPE_WEBHOOK_SECRET and STRIPE_PUBLISHABLE_KEY. The last one is public
+   and kept with the others because the Stripe ones change together. */
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "admultiply-server",

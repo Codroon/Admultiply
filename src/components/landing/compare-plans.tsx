@@ -131,7 +131,7 @@ export function ComparePlans() {
                         <span className={`text-xs ${muted}`}>/ month</span>
                       </span>
                       <a
-                        href={signupFor(p.price)}
+                        href={signupFor(p)}
                         className={buttonClass({
                           variant: p.highlighted ? "primary" : "dark",
                           size: "sm",

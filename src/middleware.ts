@@ -148,7 +148,7 @@ export async function middleware(request: NextRequest) {
   if (user && AUTH_PAGES.some((p) => path.startsWith(p))) {
     /* Already signed in, so skip the form, but still finish the journey a
        link asked for: "Get Creator" on the pricing page sends people to
-       /signup?next=/dashboard/billing. Only dashboard paths are honoured,
+       /signup?next=/dashboard/checkout/creator. Only dashboard paths are honoured,
        so this cannot be used to bounce someone off the site. */
     const wanted = request.nextUrl.searchParams.get("next") ?? "";
     return redirect(/^\/dashboard(\/[A-Za-z0-9_-]+)*$/.test(wanted) ? wanted : "/dashboard");

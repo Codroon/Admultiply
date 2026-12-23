@@ -55,7 +55,7 @@ export function PlanCard({ plan }: { plan: Plan }) {
       <p className="mt-3 text-sm font-medium">{tokens}</p>
 
       <a
-        href={signupFor(plan.price)}
+        href={signupFor(plan)}
         className={buttonClass({
           variant: best ? "primary" : "dark",
           size: "lg",

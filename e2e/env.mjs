@@ -10,5 +10,7 @@ export const TEST_ENV = {
   SUPABASE_ANON_KEY: "",
   SUPABASE_SERVICE_ROLE_KEY: "",
   STRIPE_SECRET_KEY: "",
+  // Made up. e2e/checkout.spec.ts answers in place of Stripe.
+  STRIPE_PUBLISHABLE_KEY: "pk_test_stand_in",
   ADMIN_HOST: "",
 };

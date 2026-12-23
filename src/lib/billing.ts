@@ -31,6 +31,30 @@ export function stripe(): Stripe | null {
   return client;
 }
 
+/* The key a browser shows Stripe's payment form with. Public, unlike the one
+ * above, and useless without it. The two come in pairs, test with test and
+ * live with live, and a mixed pair would fail in front of the customer. So a
+ * wrong one counts as none, and paying goes through Stripe's own page, which
+ * needs no such key. */
+export function publicKey(): string | null {
+  const key = process.env.STRIPE_PUBLISHABLE_KEY ?? "";
+  if (!key) return null;
+  const live = /^[sr]k_live_/.test(process.env.STRIPE_SECRET_KEY ?? "");
+  if (key.startsWith(live ? "pk_live_" : "pk_test_")) return key;
+  console.error("[billing] the public Stripe key is not from the same mode as the secret one");
+  return null;
+}
+
+/* Stripe's form, to sit on a white card of ours. The part with the card
+ * number is drawn in Stripe's own style, since Stripe is the seller. */
+export const FORM_LOOK: Stripe.Checkout.SessionCreateParams.BrandingSettings = {
+  display_name: "AdMultiply",
+  background_color: "#ffffff",
+  button_color: "#f97316",
+  border_style: "rounded",
+  font_family: "inter",
+};
+
 /** The plans that are sold, as opposed to the one that is given. */
 export const PAID_PLANS: PlanId[] = PLANS.filter((p) => p.price > 0).map((p) => p.id);
 

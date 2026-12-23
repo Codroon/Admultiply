@@ -1,23 +1,27 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
+import type Stripe from "stripe";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
+  FORM_LOOK,
   KEEPS_PLAN,
   isPaidPlan,
   portalConfiguration,
   priceForPlan,
+  publicKey,
   stripe,
 } from "@/lib/billing";
 
 /* Starting a payment.
  *
- * Answers with an address on Stripe to send the customer to. Nothing about
- * the account changes here: the plan is switched on by the webhook, when
+ * Answers with what our own payment page needs to show Stripe's form, or with
+ * an address on Stripe to send the customer to. Nothing about the account
+ * changes here: the plan is switched on by the webhook, when
  * Stripe says the money arrived, and not by anyone getting as far as this
  * route or coming back from the page it points to.
  *
- * Two cases. Someone without a subscription goes to Stripe Checkout and
- * starts one. Someone who already has one must not start a second, so they
+ * Two cases. Someone without a subscription starts one, on our page or, when
+ * that cannot be shown, on Stripe's. Someone who already has one must not start a second, so they
  * go to Stripe's own confirmation page for moving the subscription they have
  * to the plan they clicked, which shows what the change costs before they
  * agree to it.
@@ -42,23 +46,27 @@ export async function POST(request: NextRequest) {
   const plan = String(body?.plan ?? "");
   if (!isPaidPlan(plan)) return sorry("That plan does not exist.", 400);
 
-  const { data: profile, error: profileError } = await admin
-    .from("profiles")
-    .select("email, full_name, stripe_customer_id, stripe_subscription_id")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profileError || !profile) {
-    console.error("[billing] could not read profile:", profileError?.message);
-    return sorry("We could not load your account. Please try again.", 500);
-  }
-
   // Where Stripe sends them back to. Taken from the request so a preview
   // build returns to itself rather than to production.
   const origin = request.nextUrl.origin;
   const back = `${origin}/dashboard/settings/subscription`;
+  // With the plan, so the page they return to knows what to look out for.
+  const done = `${back}?checkout=success&plan=${plan}`;
 
   try {
-    const price = await priceForPlan(api, plan);
+    // Neither needs the other, and each is a trip of its own.
+    const [{ data: profile, error: profileError }, price] = await Promise.all([
+      admin
+        .from("profiles")
+        .select("email, full_name, stripe_customer_id, stripe_subscription_id")
+        .eq("id", user.id)
+        .maybeSingle(),
+      priceForPlan(api, plan),
+    ]);
+    if (profileError || !profile) {
+      console.error("[billing] could not read profile:", profileError?.message);
+      return sorry("We could not load your account. Please try again.", 500);
+    }
     if (!price) {
       console.error(`[billing] no Stripe price with lookup key for plan ${plan}`);
       return sorry("That plan is not available yet. Please try again soon.", 503);
@@ -86,7 +94,7 @@ export async function POST(request: NextRequest) {
             },
             after_completion: {
               type: "redirect",
-              redirect: { return_url: `${back}?checkout=success` },
+              redirect: { return_url: done },
             },
           },
         });
@@ -114,9 +122,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const session = await api.checkout.sessions.create({
+    const order: Stripe.Checkout.SessionCreateParams = {
       mode: "subscription",
       customer,
+      // Stripe is the seller: it works out VAT and sales tax, collects it and
+      // pays it over. On by default in the account, and said here as well so
+      // a changed setting cannot quietly make tax our problem.
+      managed_payments: { enabled: true },
       // Both of these carry the account's id to the webhook. The one on the
       // subscription is the one that matters after today: every later event
       // about this subscription arrives with it attached.
@@ -125,12 +137,32 @@ export async function POST(request: NextRequest) {
       metadata: { user_id: user.id, plan },
       line_items: [{ price: price.id, quantity: 1 }],
       allow_promotion_codes: true,
-      success_url: `${back}?checkout=success`,
-      cancel_url: `${back}?checkout=cancelled`,
+    };
+
+    /* Two payment pages open in two tabs would be two subscriptions, so the
+       ones from before are closed. Listed now, closed once this one has been
+       answered with, so nobody waits for it. One that has been paid is not
+       open any more: this can only close ones nobody has paid. */
+    const earlier = api.checkout.sessions
+      .list({ customer, status: "open", limit: 10 })
+      .catch(() => null);
+    const inside = body?.inside === true && publicKey() !== null;
+    const session = await api.checkout.sessions.create({
+      ...order,
+      ...(inside
+        ? { ui_mode: "embedded_page", return_url: done, branding_settings: FORM_LOOK }
+        : { success_url: done, cancel_url: `${back}?checkout=cancelled` }),
+    });
+    after(async () => {
+      const old = ((await earlier)?.data ?? []).filter((s) => s.id !== session.id);
+      await Promise.all(old.map((s) => api.checkout.sessions.expire(s.id).catch(() => null)));
     });
 
-    if (!session.url) return sorry("We could not start checkout. Please try again.", 502);
-    return NextResponse.json({ ok: true, url: session.url });
+    const answer = inside ? { clientSecret: session.client_secret } : { url: session.url };
+    if (!Object.values(answer)[0]) {
+      return sorry("We could not start checkout. Please try again.", 502);
+    }
+    return NextResponse.json({ ok: true, ...answer });
   } catch (e) {
     console.error("[billing] checkout failed:", e instanceof Error ? e.message : e);
     return sorry("We could not reach our payment provider. Please try again.", 502);

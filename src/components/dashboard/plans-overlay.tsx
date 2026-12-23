@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,27 +9,9 @@ import { useToast } from "@/components/ui/toast";
 import { goToStripe } from "@/lib/go-to-stripe";
 import { PLANS, TOKEN_RULE, getPlan, type Plan } from "@/lib/plans";
 import { useDashboard } from "./dashboard-provider";
+import { PlanFacts, PlanPrice } from "./plan-facts";
 
 const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]";
-
-/* What a plan gives, as a label and its value.
-
-   The same facts the price cards on the site list as sentences, read from
-   the same place (src/lib/plans.ts), so the two cannot disagree. The cost
-   per video is the one figure that is written out there and not worked out,
-   because the published figure is the one to show. */
-function rowsOf(p: Plan): [string, string][] {
-  const perVideo = p.features
-    .map((f) => f.match(/^(\$[\d.]+) per video repurposed$/)?.[1])
-    .find(Boolean);
-  return [
-    ["Video tokens", `${p.tokens} / month`],
-    ["Repurposed micro videos", `${p.tokens * 3} / month`],
-    ["Video quality", p.hd ? "Hi-res" : "Low-res"],
-    ["Watermark", p.hd ? "None" : "AdMultiply watermark"],
-    ...(perVideo ? ([["Per video repurposed", perVideo]] as [string, string][]) : []),
-  ];
-}
 
 /* How wide a card is, by how many there are, so a short list sits centred
    and a long one fills the row without a single card left over on its own.
@@ -64,7 +47,8 @@ export function PlansOverlay() {
    Only the plans above the customer's own are shown. Moving down or
    cancelling is done in Stripe's portal, from Subscription in Settings. */
 function Plans() {
-  const { plan, demo, setPlan, closePlans } = useDashboard();
+  const { plan, demo, billing, setPlan, closePlans } = useDashboard();
+  const router = useRouter();
   const toast = useToast();
   const root = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -97,6 +81,13 @@ function Plans() {
     if (demo) {
       setPlan(p.id);
       closePlans();
+      return;
+    }
+    /* Someone paying already is moving to another plan, which Stripe confirms
+       on a page of its own. Everyone else pays on ours. */
+    if (!billing.subscribed) {
+      closePlans();
+      router.push(`/dashboard/checkout/${p.id}`);
       return;
     }
     setBusy(p.id);
@@ -157,24 +148,10 @@ function Plans() {
                     </span>
                   )}
                 </div>
-                <p className="mt-4 flex items-baseline gap-1">
-                  <span className="font-[family-name:var(--font-display)] text-[2.5rem] font-medium leading-none tracking-[-0.03em]">
-                    ${p.price}
-                  </span>
-                  <span className={`text-sm ${muted}`}>/mo</span>
-                </p>
-
-                <dl className="mt-6 flex-1 border-t border-black/[0.08] dark:border-white/[0.08]">
-                  {rowsOf(p).map(([label, value]) => (
-                    <div
-                      key={label}
-                      className="flex items-baseline justify-between gap-3 border-b border-black/[0.08] py-2.5 text-[13px] dark:border-white/[0.08]"
-                    >
-                      <dt className={muted}>{label}</dt>
-                      <dd className="whitespace-nowrap text-right font-medium">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <div className="mt-4">
+                  <PlanPrice plan={p} />
+                </div>
+                <PlanFacts plan={p} className="mt-6 flex-1" />
 
                 <Button
                   variant={p.id === lead ? "primary" : "dark"}

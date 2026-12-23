@@ -1,3 +1,5 @@
+import type { Plan } from "@/lib/plans";
+
 /* Where the landing page lives: the homepage, since launch. Before that the
    homepage was the waitlist and this was "/preview".
 
@@ -7,8 +9,8 @@
 export const LANDING = "/";
 
 /* Picking a paid plan on a public page means signing up and then paying. The
-   sign up finishes on the plan grid in Billing rather than the upload screen,
-   so the plan they chose is one click away. A visitor who is already signed
-   in is sent straight there by middleware.ts. */
-export const signupFor = (price: number) =>
-  price === 0 ? "/signup" : "/signup?next=/dashboard/billing";
+   sign up finishes on the payment page for the plan they chose, so nobody
+   picks it twice. A visitor who is already signed in is sent straight there
+   by middleware.ts. */
+export const signupFor = (plan: Plan) =>
+  plan.price === 0 ? "/signup" : `/signup?next=/dashboard/checkout/${plan.id}`;
