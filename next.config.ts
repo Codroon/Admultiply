@@ -13,9 +13,9 @@ const nextConfig: NextConfig = {
     staleTimes: { static: 1800 },
   },
   images: {
-    remotePatterns: [
-      { protocol: "https", hostname: "images.unsplash.com" },
-    ],
+    // Only our own pictures. Anything wider lets a stranger resize pictures
+    // here until the month's allowance is gone.
+    localPatterns: [{ pathname: "/product/**", search: "" }],
   },
   async redirects() {
     return [

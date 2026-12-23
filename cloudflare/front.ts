@@ -32,19 +32,25 @@ type Env = { SERVER: { fetch(request: Request): Promise<Response> }; ADMIN_HOST?
    someone on www would otherwise have to log in again. */
 function moved(url: URL): Response | null {
   const to = new URL(url);
-  if (url.hostname !== "localhost") to.protocol = "https:";
+  if (!/(^|\.)localhost$/.test(url.hostname)) to.protocol = "https:";
   to.hostname = url.hostname.replace(/^www\./, "");
   return to.href === url.href ? null : Response.redirect(to.href, 308);
 }
 
-/* Two things Vercel does by itself. Built pages come out marked to be kept
+/* Three things Vercel does by itself. Built pages come out marked to be kept
    for a year, meant for a cache this site does not have: a browser would go
-   on showing the page of an older release. Files are not affected, they
-   never pass through here. */
-function finished(res: Response): Response {
+   on showing the page of an older release. Resized pictures come out with
+   nothing, and are kept as long as the files they are made from, see
+   public/_headers. Files themselves never pass through here. */
+function finished(res: Response, picture: boolean): Response {
   const out = new Response(res.body, res);
   const keep = out.headers.get("Cache-Control");
-  if (!keep || keep.includes("s-maxage")) out.headers.set("Cache-Control", "private, max-age=0, must-revalidate");
+  if (!keep || keep.includes("s-maxage")) {
+    out.headers.set(
+      "Cache-Control",
+      picture && res.ok ? "public, max-age=14400, must-revalidate" : "private, max-age=0, must-revalidate"
+    );
+  }
   out.headers.set("Strict-Transport-Security", "max-age=63072000");
   return out;
 }
@@ -57,7 +63,8 @@ const front = {
 
     // The admin's address has its own pages at the same paths.
     const here = HERE.has(url.pathname) && url.hostname !== env.ADMIN_HOST;
-    return finished(await (here ? site.fetch(request, env, ctx) : env.SERVER.fetch(request)));
+    const res = await (here ? site.fetch(request, env, ctx) : env.SERVER.fetch(request));
+    return finished(res, url.pathname === "/_next/image");
   },
 };
 
