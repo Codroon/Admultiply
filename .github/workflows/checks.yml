@@ -66,7 +66,8 @@ jobs:
   browsers:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    container: ${{ matrix.container }}
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -74,18 +75,24 @@ jobs:
           - name: Chrome, Edge and Android
             os: ubuntu-latest
             projects: --project=chrome --project=edge --project=android
-            install: ""
           - name: Firefox, with and without decoders
             os: ubuntu-latest
             projects: --project=firefox --project=firefox-no-decoders
-            install: firefox
+            # Firefox and all it needs, already in place: installing them on
+            # the plain machine hung. Same version as @playwright/test in
+            # package.json, or it will not find its browser.
+            container: mcr.microsoft.com/playwright:v1.66.1-noble
+          - name: Safari's engine on Ubuntu
+            os: ubuntu-latest
+            projects: --project=safari --project=iphone
+            container: mcr.microsoft.com/playwright:v1.66.1-noble
           # Safari's engine on Apple's own system, where the video decoders
           # are the ones an iPhone has. If the repository becomes private,
           # a minute here counts as ten of the free ones.
-          - name: Safari and iPhone
+          - name: Safari and iPhone on a Mac
             os: macos-latest
             projects: --project=safari --project=iphone
-            install: webkit
+            install: npx playwright install webkit
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -94,8 +101,13 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Browser
-        if: matrix.install != ''
-        run: npx playwright install --with-deps ${{ matrix.install }}
+        if: matrix.install
+        run: ${{ matrix.install }}
+        timeout-minutes: 5
+      # Firefox will not start as root out of someone else's home folder.
+      - name: Home folder
+        if: matrix.container
+        run: echo "HOME=/root" >> "$GITHUB_ENV"
       - name: Build
         run: npm run e2e:build
       - name: Test
