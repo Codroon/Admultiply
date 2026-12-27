@@ -14,7 +14,7 @@ const SHOWN = 4;
    Someone who has been here before came back for one of two things: to
    upload another ad, which is the box above, or to get at one they already
    made, which is this. Opening a row puts that upload where the box was,
-   its three cuts if it is finished and its progress if it is still running,
+   its cuts if it is finished and its progress if it is still running,
    so Home is one place and not a way through to somewhere else. A failed
    upload has nothing to open here, so its row goes to that upload's page
    in the library, where the reason is. */

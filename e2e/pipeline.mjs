@@ -8,6 +8,8 @@
      blip.mp4      the first two requests for a video fail, then all is well
      no-mp4.mp4    the MP4s never load, the open copies do
      dead.mp4      nothing loads, until POST /fix/<job> says otherwise
+     two.mp4       two cuts and the reason there is no third
+     short.mp4     refused, as too short to cut
      anything else works */
 
 import http from "node:http";
@@ -22,6 +24,8 @@ const TYPES = { ".mp4": "video/mp4", ".webm": "video/webm", ".jpg": "image/jpeg"
 const OPEN = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" };
 
 const jobs = new Map();
+const PURPOSES = ["The hook", "The problem", "Straight to the point"];
+const NOTE = "We made two cuts from this ad. A third would have repeated what is already in these.";
 
 function json(res, status, body) {
   res.writeHead(status, { ...OPEN, "Content-Type": "application/json" });
@@ -66,7 +70,7 @@ function cut(id, i) {
   return {
     ...version,
     id: `${id}_v${i}`,
-    strategy: "Hook first",
+    strategy: PURPOSES[i],
     status: "ready",
     versions: [version],
     active: 0,
@@ -76,6 +80,8 @@ function cut(id, i) {
 
 function view(id) {
   const job = jobs.get(id);
+  const two = job.name === "two.mp4";
+  const slots = two ? [0, 1] : [0, 1, 2];
   const age = (Date.now() - job.at) / 1000;
   const stage = age < 1 ? "analyzing" : age < 3 ? "rendering" : "ready";
   return {
@@ -86,16 +92,17 @@ function view(id) {
     error: null,
     category: "lifestyle",
     product: "a test",
-    planned: [0, 1, 2].map((i) => ({
-      strategy: "Hook first",
+    planned: slots.map((i) => ({
+      strategy: PURPOSES[i],
       title: `Cut ${i + 1}`,
       logline: "Opens on the strongest moment.",
     })),
-    variations: [0, 1, 2].map((i) =>
+    variations: slots.map((i) =>
       stage === "ready" || (stage === "rendering" && age > 1.5 + i * 0.4) ? cut(id, i) : null
     ),
     warnings: [],
-    source_s: 5,
+    note: two ? NOTE : "",
+    source_s: 26,
   };
 }
 
@@ -107,6 +114,9 @@ function upload(req, res) {
     const field = (name) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(body)?.[1];
     const id = field("id");
     const name = /filename="([^"]+)"/.exec(body)?.[1] ?? "";
+    if (name === "short.mp4") {
+      return json(res, 422, { detail: "That video is 9 seconds long. The minimum is 15 seconds." });
+    }
     jobs.set(id, { at: Date.now(), name, dropped: 0, openCopy: field("open_copy") === "true" });
     json(res, 200, view(id));
   });

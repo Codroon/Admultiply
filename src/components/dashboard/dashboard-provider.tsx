@@ -25,6 +25,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { cutsFor } from "@/lib/clips";
 import { getPlan, type PlanId } from "@/lib/plans";
 import { MAX_REFINES, REFINE_INTENTS } from "@/lib/refine";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
@@ -90,6 +91,8 @@ export type Job = {
   product: string | null;
   stage: Stage;
   substatus: string;
+  /** One sentence about this set of cuts, such as why there are two. */
+  note: string;
   createdAt: number;
   variations: Variation[];
 };
@@ -121,7 +124,12 @@ type Ctx = State & {
   /** Ask the server again for the plan and the balance. Resolves to the plan. */
   refreshAccount: () => Promise<PlanId | null>;
   billing: Billing;
-  startJob: (file: File, meta: { duration: string }, opts?: JobOptions) => "ok" | "no-tokens";
+  startJob: (
+    file: File,
+    /** `seconds` is 0 when this browser could not measure the video. */
+    meta: { duration: string; seconds: number },
+    opts?: JobOptions
+  ) => "ok" | "no-tokens";
   download: (jobId: string, variationId: string, kind: "hd" | "preview") => void;
   /** Re-cut one variation. Paid plans only; free opens the upgrade modal. */
   refine: (jobId: string, variationId: string, intent: string, note: string) => void;
@@ -217,6 +225,7 @@ type ApiJob = {
   /** A slot is null until its cut has rendered; they finish in any order. */
   variations: (ApiVariation | null)[];
   warnings: string[];
+  note?: string | null;
   created_at?: string | null;
   /** Length of the uploaded video, in seconds. */
   source_s?: number | null;
@@ -336,6 +345,7 @@ const JOB_DEFAULTS: Omit<Job, "id"> = {
   product: null,
   stage: "ready",
   substatus: "",
+  note: "",
   createdAt: 0,
   variations: [],
 };
@@ -359,8 +369,8 @@ function reviveJob(raw: unknown): Job {
   };
 }
 
-function placeholderVariations(jobId: string): Variation[] {
-  return [0, 1, 2].map((i) => ({
+function placeholderVariations(jobId: string, count: number): Variation[] {
+  return Array.from({ length: count }, (_, i) => ({
     id: `${jobId}_v${i}`,
     label: `Variation ${i + 1}`,
     strategy: `Variation ${i + 1}`,
@@ -382,7 +392,9 @@ function fromApi(job: Job, api: ApiJob, downloaded?: ReadonlySet<string>): Job {
   // appended. A null simply means that slot is still rendering.
   const done = api.variations ?? [];
   const planned = api.planned ?? [];
-  const slots = Math.max(3, planned.length, done.length);
+  // Two cuts when a third would repeat them, or when the ad is short. Until
+  // that is decided the length of the ad says how many to hold a place for.
+  const slots = Math.max(planned.length, done.length) || cutsFor(api.source_s);
 
   const variations: Variation[] = Array.from({ length: slots }, (_, i) => {
     const prev = job.variations[i];
@@ -443,6 +455,7 @@ function fromApi(job: Job, api: ApiJob, downloaded?: ReadonlySet<string>): Job {
     category: api.category ? (CATEGORY_LABEL[api.category] ?? api.category) : job.category,
     product: api.product ?? job.product,
     duration: api.source_s ? fmtDuration(api.source_s) : job.duration,
+    note: api.note ?? "",
     variations,
   };
 }
@@ -460,6 +473,7 @@ function adopt(api: ApiJob, downloaded?: ReadonlySet<string>): Job {
     product: null,
     stage: "queued",
     substatus: "",
+    note: "",
     createdAt: Number.isNaN(made) ? Date.now() : made,
     variations: [],
   };
@@ -494,21 +508,21 @@ const forCustomer = (e: unknown, fallback: string) =>
 
 const STOCK = [
   {
-    strategy: "Hook-first",
+    strategy: "The hook",
     blurb: "Opens on your strongest moment to stop the scroll in the first second.",
     src: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
     poster: "https://images.unsplash.com/photo-1488161628813-04466f872be2?auto=format&fit=crop&w=300&h=540&q=80",
     duration: "0:15",
   },
   {
-    strategy: "Problem → Solution",
+    strategy: "The problem",
     blurb: "Frames the pain point, then lands your product as the answer.",
     src: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
     poster: "https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=300&h=540&q=80",
     duration: "0:15",
   },
   {
-    strategy: "Social proof",
+    strategy: "The proof",
     blurb: "Leads with credibility and outcomes to convert warm audiences.",
     src: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
     poster: "https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=300&h=540&q=80",
@@ -534,9 +548,9 @@ const ANALYZE_LINES = [
 ];
 const PLAN_LINES = [
   "Studying your winning formula…",
-  "Hook-first angle drafted",
-  "Problem → Solution angle drafted",
-  "Social-proof angle drafted",
+  "The hook drafted",
+  "The problem drafted",
+  "The proof drafted",
 ];
 
 /* ------------------------------------------------------------------------ */
@@ -775,7 +789,7 @@ export function DashboardProvider({
             // only fire once, not again after every re-cut.
             if (!announced.current.has(jobId)) {
               announced.current.add(jobId);
-              toast("Your 3 variations are ready 🎉");
+              toast(`Your ${(api.variations ?? []).length} variations are ready 🎉`);
               if (api.warnings?.length) console.info("[pipeline]", api.warnings);
             }
             if (!(api.variations ?? []).some((v) => v?.status === "refining")) {
@@ -941,7 +955,7 @@ export function DashboardProvider({
       t += 2600;
       later(t, () => {
         patchJob(id, { stage: "ready", substatus: "" });
-        toast("Your 3 variations are ready 🎉");
+        toast(`Your ${STOCK.length} variations are ready 🎉`);
       });
     },
     [patchJob, toast]
@@ -950,7 +964,7 @@ export function DashboardProvider({
   /* ---------------------------------------------------------------- api */
 
   const startJob = useCallback(
-    (file: File, meta: { duration: string }, opts: JobOptions = {}): "ok" | "no-tokens" => {
+    (file: File, meta: { duration: string; seconds: number }, opts: JobOptions = {}): "ok" | "no-tokens" => {
       // A courtesy, so nobody uploads a whole video to be told no. The
       // pipeline checks the real balance and is the one that takes the token.
       if (state.tokens <= 0) return "no-tokens";
@@ -966,9 +980,10 @@ export function DashboardProvider({
         product: null,
         stage: "queued",
         substatus: "Waiting for a worker…",
+        note: "",
         createdAt: Date.now(),
         variations: LIVE
-          ? placeholderVariations(id)
+          ? placeholderVariations(id, cutsFor(meta.seconds))
           : STOCK.map((s, i) => ({
               id: `${id}_v${i}`,
               label: `Hook ${String.fromCharCode(65 + i)}`,

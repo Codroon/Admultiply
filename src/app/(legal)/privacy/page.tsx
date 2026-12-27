@@ -168,7 +168,7 @@ const SECTIONS: LegalSection[] = [
             ["Railway", "Runs the video processing."],
             ["Cloudflare", "Hosts and protects the website, and stores your uploads and micro ads."],
             ["TwelveLabs", "Analyses what is shown in your video."],
-            ["OpenAI", "Transcribes the audio of your video and helps plan the cuts."],
+            ["OpenAI", "Transcribes the audio of your video, and plans the cuts from its words and still frames."],
             ["Resend", "Sends our emails."],
             ["Google", "Only if you choose to sign in with Google."],
             ["Stripe", "Takes payment when you buy a paid plan."],

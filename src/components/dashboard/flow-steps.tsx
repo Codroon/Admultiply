@@ -2,24 +2,28 @@
 
 import { Check } from "lucide-react";
 import { LogoMark } from "@/components/logo";
+import { inWords } from "@/lib/clips";
 
 /* The three steps of a job as one quiet line under the headline: a number,
    the words, and a hairline to the next. Only the step you are on carries
    colour.
 
-   It is told which step is live and knows nothing else, so the landing page
-   can draw the same line without an account behind it. */
+   It is told which step is live and how many cuts there are, and nothing
+   else, so the landing page can draw the same line without an account behind
+   it. */
 
-const STEPS = [
+const steps = (cuts: number) => [
   { n: 1, label: "Upload your ad", short: "Upload" },
-  { n: 2, label: "We cut three versions", short: "We cut" },
+  { n: 2, label: `We cut ${inWords(cuts)} versions`, short: "We cut" },
   { n: 3, label: "Review and download", short: "Download" },
-] as const;
+];
 
-export function FlowSteps({ current }: { current: 1 | 2 | 3 }) {
+export function FlowSteps({ current, cuts = 3 }: { current: 1 | 2 | 3; cuts?: number }) {
+  const list = steps(cuts);
+
   return (
     <ol className="flex items-center gap-2 sm:gap-3">
-      {STEPS.map((s, i) => {
+      {list.map((s, i) => {
         const complete = s.n < current;
         const active = s.n === current;
         return (
@@ -59,7 +63,7 @@ export function FlowSteps({ current }: { current: 1 | 2 | 3 }) {
               />
             </span>
 
-            {i < STEPS.length - 1 && (
+            {i < list.length - 1 && (
               <span aria-hidden className="h-px w-4 shrink-0 bg-black/15 dark:bg-white/20 sm:w-8" />
             )}
           </li>

@@ -12,9 +12,10 @@ import { firstHdPlan } from "@/lib/plans";
 import { MAX_REFINES, REFINE_INTENTS } from "@/lib/refine";
 import type { Job, Variation } from "./dashboard-provider";
 
-/* The three cuts as a deliverable, not a file listing.
+/* The finished cuts as a deliverable, not a file listing. Three of them, or
+   two when the ad had no third in it.
 
-   One card. Across its top, the three cuts as pictures to choose between.
+   One card. Across its top, the cuts as pictures to choose between.
    Under that, the chosen one at a size where it can be judged, with why it
    was made and the way to take it home beside it. Three equal players in a
    row is what a folder looks like, and it gives the customer no steer on
@@ -32,12 +33,12 @@ export type ResultsProps = {
   job: Job;
   /** Whether this customer gets clean HD files, or the watermarked low-res. */
   hd: boolean;
-  /** The heading. Left out, it announces three new micro-ads. */
+  /** The heading. Left out, it announces the new micro-ads. */
   title?: string;
   /** The line under the heading. Left out, it names the file they came from. */
   note?: string;
   onDownload: (variationId: string, kind: "hd" | "preview") => void;
-  /** Given, a button for taking all three at once is shown by the heading. */
+  /** Given, a button for taking all of them at once is shown by the heading. */
   onDownloadAll?: () => void;
   onPlay?: () => void;
   onUpgrade: () => void;
@@ -85,7 +86,7 @@ function Inner({
       <div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <h2 className="title [overflow-wrap:anywhere]">
-            {title ?? "Your 3 new micro-ads are ready"}
+            {title ?? `Your ${job.variations.length} new micro-ads are ready`}
           </h2>
           <p className={`mt-1 truncate text-[13px] ${muted}`}>
             {note ?? `From ${job.fileName}`}
@@ -111,7 +112,7 @@ function Inner({
             underneath her: while the job ran she watched three video slots
             fill in, then they were replaced by words.
 
-            So the three stay as pictures from start to finish, and they sit
+            So they stay as pictures from start to finish, and they sit
             above the player on every screen. On a phone the player alone is
             most of the window, so a row under it would be a scroll away and
             unseen exactly when it needs to be found. */}
@@ -119,6 +120,14 @@ function Inner({
           {job.variations.map((v, i) => (
             <CutTab key={v.id} v={v} on={i === selected} onPick={() => setSelected(i)} />
           ))}
+          {/* Two cuts, and in the place of the third, why there is none. */}
+          {job.variations.length < 3 && job.note && (
+            <p
+              className={`self-center px-1.5 text-[11px] leading-snug @xl:px-3 @xl:text-[13px] ${muted}`}
+            >
+              {job.note}
+            </p>
+          )}
         </div>
 
         <div className="grid gap-6 p-5 @3xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)] @3xl:gap-8 @3xl:p-6">
@@ -208,7 +217,7 @@ function Inner({
 
 /* ------------------------------------------------------------------------ */
 
-/* One of the three, as something to press. A tall tile on a phone, where
+/* One of the cuts, as something to press. A tall tile on a phone, where
    three across leaves no room for words beside a picture; a picture with its
    name beside it once there is. */
 function CutTab({ v, on, onPick }: { v: Variation; on: boolean; onPick: () => void }) {

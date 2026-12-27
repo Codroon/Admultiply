@@ -25,7 +25,7 @@ async function choose(page: Page, as: string, from = "ad.mp4", mimeType = "video
   await input.setInputFiles({ name: as, mimeType, buffer: media(from) });
 }
 
-/** Upload, and wait for the three cuts. Returns the job's id. */
+/** Upload, and wait for the cuts. Returns the job's id. */
 async function make(page: Page, as: string): Promise<string> {
   await choose(page, as);
   const sent = page.waitForRequest((r) => /\/jobs\/job_\w+$/.test(r.url()));
@@ -132,6 +132,30 @@ test("a video that cannot load says so, and the button brings it back", async ({
   await fetch(`${PIPELINE}/fix/${id}`);
   await again.click();
   await playsPast(page, 0.3);
+});
+
+test("an ad with two cuts in it shows two, and says why", async ({ page }) => {
+  const id = await make(page, "two.mp4");
+  const cuts = page.getByRole("button", { name: /^Show / });
+  await expect(page.getByRole("heading", { name: "Your 2 new micro-ads are ready" })).toBeVisible();
+  await expect(cuts).toHaveCount(2);
+  await expect(page.getByText("A third would have repeated")).toBeVisible();
+  await page.goto("/dashboard/library");
+  await expect(page.getByText("1 upload, 2 cuts ready to download.")).toBeVisible();
+  await page.goto(`/dashboard/library/${id}`);
+  await expect(cuts).toHaveCount(2);
+});
+
+test("a video too short to cut is refused and costs nothing", async ({ page }) => {
+  await choose(page, "short.mp4", "short.mp4");
+  const refused = page.getByText(/^(This|That) video is .+ The minimum is 15 seconds\.$/);
+  await expect(refused.or(multiply(page)).first()).toBeVisible();
+  // A browser that cannot open the file cannot measure it, so it is sent. The
+  // pipeline measures it, says the same, and the token comes back.
+  if (await multiply(page).isVisible()) await multiply(page).click();
+  await expect(refused.first()).toBeVisible();
+  await expect(multiply(page)).toHaveCount(0);
+  await expect(page.locator("#upload-box").getByText("3 tokens left")).toBeVisible();
 });
 
 for (const [name, type] of [

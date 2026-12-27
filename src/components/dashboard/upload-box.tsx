@@ -3,6 +3,7 @@
 import type { DragEvent } from "react";
 import { Coins, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MAX_SECONDS, MIN_SECONDS } from "@/lib/clips";
 
 /* The upload box.
 
@@ -87,7 +88,10 @@ export function UploadBox({
               : "Upload your ad"}
         </p>
         <p className="mt-2 text-sm text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-          Video formats supported: MP4, MOV or AVI. Up to 90 seconds
+          Video formats supported: MP4, MOV or AVI.{" "}
+          <span className="whitespace-nowrap">
+            {MIN_SECONDS} to {MAX_SECONDS} seconds
+          </span>
         </p>
 
         <Button

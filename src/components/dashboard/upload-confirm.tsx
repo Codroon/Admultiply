@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Captions, Coins, Film, Lock } from "lucide-react";
 import { buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { cutsFor, inWords } from "@/lib/clips";
 
 /* The moment a token gets spent.
 
@@ -113,8 +114,9 @@ export function UploadConfirm({
           </p>
 
           <p className="mt-3 text-sm text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-muted)]">
-            We will watch this ad, pick its three strongest angles, and cut a
-            vertical micro-ad for each. It usually takes a minute or two.
+            We will watch this ad, pick its {inWords(cutsFor(picked.duration))} strongest
+            angles, and cut a vertical micro-ad for each. It usually takes a
+            minute or two.
           </p>
         </div>
         </div>

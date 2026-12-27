@@ -6,6 +6,7 @@ import { Check, Loader2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { VideoThumb } from "@/components/ui/video-player";
+import { inWords } from "@/lib/clips";
 import type { Job, Stage } from "./dashboard-provider";
 
 /* The wait.
@@ -17,9 +18,9 @@ import type { Job, Stage } from "./dashboard-provider";
 
    Two things changed. Their own ad plays here, so the wait is visibly about
    their footage and not a generic job. And the brief is surfaced as it lands:
-   what we think the ad is selling, what kind of ad it is, and the three
-   angles with the reasoning behind each. By the time the renders arrive the
-   customer has already read why these three, which is the question the client
+   what we think the ad is selling, what kind of ad it is, and the angles with
+   the reasoning behind each. By the time the renders arrive the customer has
+   already read why these, which is the question the client
    asked us to answer.
 
    It is laid out like the card that came before it, the one that asks
@@ -34,7 +35,7 @@ import type { Job, Stage } from "./dashboard-provider";
 const STAGES: { key: Stage; label: string }[] = [
   { key: "queued", label: "Queued" },
   { key: "analyzing", label: "Watching your ad" },
-  { key: "planning", label: "Choosing 3 angles" },
+  { key: "planning", label: "Choosing angles" },
   { key: "rendering", label: "Cutting the edits" },
 ];
 
@@ -67,6 +68,8 @@ export function ProcessingView({
   const at = order.indexOf(job.stage);
   // Loglines arrive with the plan; before that the slots are genuinely unknown.
   const planned = job.variations.some((v) => v.blurb);
+  // Three, or two for a short ad or one that has no third angle in it.
+  const count = job.variations.length;
 
   return (
     <div className="@container">
@@ -170,7 +173,7 @@ export function ProcessingView({
                       }`}
                     >
                       {done && <Check size={11} strokeWidth={3} className="mt-px shrink-0" />}
-                      {s.label}
+                      {s.key === "planning" ? `Choosing ${count} angles` : s.label}
                     </span>
                   </li>
                 );
@@ -209,13 +212,15 @@ export function ProcessingView({
           </div>
         </div>
 
-        {/* The three angles, with the reasoning, filling in as renders land.
+        {/* The angles, with the reasoning, filling in as renders land.
             A list to read and not three columns of pictures: the pictures are
             shown at full size the moment the last one is done, and what the
             wait is for is the why. */}
         <div className={`border-t p-5 ${edge}`}>
           <p className={`label-caps ${muted}`}>
-            {planned ? "Why these three" : "Three angles, being chosen"}
+            {planned
+              ? `Why these ${inWords(count)}`
+              : `${count === 2 ? "Two" : "Three"} angles, being chosen`}
           </p>
           <ul className="mt-3.5 grid gap-4 @3xl:grid-cols-3 @3xl:gap-6">
             {job.variations.map((v, i) => {

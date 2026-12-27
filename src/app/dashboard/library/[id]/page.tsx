@@ -15,7 +15,7 @@ import { ResultsSection } from "@/components/dashboard/results-section";
 /* One upload, opened from the library.
 
    The same three screens Home shows for an upload, at an address of its own:
-   its three cuts when it is finished, its progress while it is running, and
+   its cuts when it is finished, its progress while it is running, and
    the reason when it failed. Nothing here is a second version of those
    screens. It is the same pieces, so the two can never drift apart. */
 

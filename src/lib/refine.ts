@@ -2,8 +2,8 @@
 
    Quick actions, rather than a bare text box. People don't know what to ask
    for, and free text alone invites requests we can't meet ("add my logo").
-   These six map onto how the planner actually chooses moments. Keys must
-   match REFINE_INTENTS in spike/plan.py.
+   These six map onto how the director actually chooses lines. Keys must
+   match REFINE_INTENTS in spike/director.py.
 
    Kept apart from the dashboard's state so the results screen can be shown
    anywhere, the landing page included, without bringing that state with it. */

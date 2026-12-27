@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useToast } from "@/components/ui/toast";
+import { MAX_SECONDS, MIN_SECONDS } from "@/lib/clips";
 import { useDashboard } from "./dashboard-provider";
 import { UploadBox } from "./upload-box";
 import { UploadConfirm } from "./upload-confirm";
 
 const ACCEPTED = ["video/mp4", "video/quicktime", "video/x-msvideo"];
-const MAX_SECONDS = 95; // spec: 90 seconds (+ small grace)
 const PROBE_MS = 8000;
 
 type Picked = {
@@ -87,10 +87,17 @@ export function UploadHero({
       if (settled) return;
       settled = true;
       clearTimeout(patience);
-      if (duration > MAX_SECONDS) {
+      // The pipeline allows the same: a "90 second" export is often 90.03,
+      // and a "15 second" one 14.9.
+      const long = duration > MAX_SECONDS + 1;
+      const short = duration > 0 && duration < MIN_SECONDS - 0.5;
+      if (long || short) {
         URL.revokeObjectURL(url);
         setError(
-          `This video is ${fmtDuration(duration)}. The maximum is 90 seconds, so trim it and try again.`
+          `This video is ${fmtDuration(duration)}. ` +
+            (long
+              ? `The maximum is ${MAX_SECONDS} seconds, so trim it and try again.`
+              : `The minimum is ${MIN_SECONDS} seconds.`)
         );
         return;
       }
@@ -119,7 +126,7 @@ export function UploadHero({
     }
     const res = startJob(
       picked.file,
-      { duration: picked.duration ? fmtDuration(picked.duration) : "" },
+      { duration: picked.duration ? fmtDuration(picked.duration) : "", seconds: picked.duration },
       { captions: hd && captions }
     );
     if (res === "ok") {

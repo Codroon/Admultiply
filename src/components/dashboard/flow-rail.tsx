@@ -15,8 +15,14 @@ import { FlowSteps } from "./flow-steps";
 export function FlowRail() {
   const { jobs } = useDashboard();
 
-  const working = jobs.some((j) => j.stage !== "ready" && j.stage !== "failed");
-  const done = jobs.some((j) => j.stage === "ready");
+  // Newest first, so this is the one the page is showing or last showed.
+  const working = jobs.find((j) => j.stage !== "ready" && j.stage !== "failed");
+  const done = jobs.find((j) => j.stage === "ready");
 
-  return <FlowSteps current={working ? 2 : done ? 3 : 1} />;
+  return (
+    <FlowSteps
+      current={working ? 2 : done ? 3 : 1}
+      cuts={(working ?? done)?.variations.length}
+    />
+  );
 }

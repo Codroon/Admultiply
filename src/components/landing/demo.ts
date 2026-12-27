@@ -79,6 +79,7 @@ function jobAt({
     product: understood ? "Numos Firm Collagen gummies" : null,
     stage,
     substatus,
+    note: "",
     createdAt: Date.UTC(2026, 11, 8, 9, 0),
     variations: CUTS.map((c, i) => {
       const poster = `${DIR}/cut-${i + 1}.jpg`;

@@ -46,11 +46,14 @@ with tempfile.TemporaryDirectory() as tmp:
     render.make_open_copy(marked, OUT / "cut.webm")
     ffmpeg("-ss", 1, "-i", master, "-frames:v", 1, "-vf", "scale=360:-2", OUT / "poster.jpg")
 
-ffmpeg(*picture("360x640", 5), *H264, *AAC, "-movflags", "+faststart", OUT / "ad.mp4")
+# Long enough to be taken, and for three cuts. The other is too short for any.
+LONG, SHORT = 26, 9
+ffmpeg(*picture("360x640", LONG), *H264, *AAC, "-movflags", "+faststart", OUT / "ad.mp4")
+ffmpeg(*picture("360x640", SHORT), *H264, *AAC, "-movflags", "+faststart", OUT / "short.mp4")
 # No browser opens this one.
-ffmpeg(*picture("360x640", 5), "-c:v", "mpeg4", "-q:v", 12, "-c:a", "libmp3lame", OUT / "old-camera.avi")
+ffmpeg(*picture("360x640", LONG), "-c:v", "mpeg4", "-q:v", 24, "-c:a", "libmp3lame", OUT / "old-camera.avi")
 # What an iPhone records. Some browsers open it and some do not.
-ffmpeg(*picture("360x640", 5), "-c:v", "libx265", "-x265-params", "log-level=error", "-crf", 34,
+ffmpeg(*picture("360x640", LONG), "-c:v", "libx265", "-x265-params", "log-level=error", "-crf", 34,
        "-tag:v", "hvc1", "-pix_fmt", "yuv420p", *AAC, OUT / "iphone.mov")
 
 for file in sorted(OUT.iterdir()):

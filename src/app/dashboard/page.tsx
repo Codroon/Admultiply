@@ -20,7 +20,7 @@ const running = (j: Job) => j.stage !== "ready" && j.stage !== "failed";
 
    The stage is one place that holds one thing at a time. With nothing going
    on it is the upload box. While an upload runs it is that upload's
-   progress, and when the upload finishes its three cuts appear right there,
+   progress, and when the upload finishes its cuts appear right there,
    where the customer was already looking. Opening a recent upload from the
    list underneath puts that one in the stage instead.
 

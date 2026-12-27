@@ -15,7 +15,7 @@ export function ResultsSection({
   job: Job;
   title?: string;
   note?: string;
-  /** Show the button that takes all three cuts at once. */
+  /** Show the button that takes all the cuts at once. */
   all?: boolean;
 }) {
   const { hd, download, markPreviewPlayed, openUpgrade, refine, setVersion, openCopy } = useDashboard();

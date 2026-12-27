@@ -16,7 +16,7 @@ import { metaOf, statusOf } from "@/components/dashboard/job-status";
    two uploads that was already three screens of scrolling, and finding an
    older one meant passing every video on the way to it.
 
-   Now it is a shelf. Each upload is one card, wearing its three cuts as its
+   Now it is a shelf. Each upload is one card, wearing its cuts as its
    cover, and the card opens the upload on a page of its own, where the cuts
    are large enough to judge and everything that can be done with them is.
 
@@ -30,7 +30,9 @@ const muted = "text-[var(--color-ink-muted)] dark:text-[var(--color-ink-dark-mut
 export default function LibraryPage() {
   const { jobs, syncing } = useDashboard();
 
-  const ready = jobs.filter((j) => j.stage === "ready").length;
+  const cuts = jobs
+    .filter((j) => j.stage === "ready")
+    .reduce((sum, j) => sum + j.variations.length, 0);
 
   return (
     <div className="mx-auto flex w-full max-w-[920px] flex-col gap-6 @container">
@@ -40,7 +42,7 @@ export default function LibraryPage() {
           <p className={`mt-1.5 text-sm ${muted}`}>
             {jobs.length === 0
               ? "Keep all of your repurposed ads in one place, re-download when you need"
-              : `${jobs.length} upload${jobs.length === 1 ? "" : "s"}, ${ready * 3} cut${ready * 3 === 1 ? "" : "s"} ready to download.`}
+              : `${jobs.length} upload${jobs.length === 1 ? "" : "s"}, ${cuts} cut${cuts === 1 ? "" : "s"} ready to download.`}
           </p>
         </div>
         {jobs.length > 0 && (
@@ -125,16 +127,20 @@ function UploadCard({ job }: { job: Job }) {
   );
 }
 
-/* The three cuts, edge to edge, as the face of the upload. A cut that is not
+/* The cuts, edge to edge, as the face of the upload. A cut that is not
    made yet holds its place with its number, so the cover has the same shape
    from the minute the upload starts to the day it is opened again. On a phone
-   the cuts are cropped shorter, or one card would fill the screen.
+   the cuts are cropped shorter, or one card would fill the screen. Two cuts
+   are cropped wider than three, so every cover is the same height.
 
    An upload that failed has no cuts, so its cover is the same three places
    left blank as one flat panel: the same height as its neighbours, so the
    names under a row of covers stay on one line. */
 function Cover({ job }: { job: Job }) {
-  const cell = "relative aspect-[4/5] overflow-hidden @xl:aspect-[9/16]";
+  const two = job.stage !== "failed" && job.variations.length === 2;
+  const cell = `relative overflow-hidden ${
+    two ? "aspect-[6/5] @xl:aspect-[27/32]" : "aspect-[4/5] @xl:aspect-[9/16]"
+  }`;
 
   if (job.stage === "failed") {
     return (
@@ -150,7 +156,9 @@ function Cover({ job }: { job: Job }) {
   }
 
   return (
-    <div className="grid grid-cols-3 gap-px bg-black/[0.08] dark:bg-white/[0.08]">
+    <div
+      className={`grid gap-px bg-black/[0.08] dark:bg-white/[0.08] ${two ? "grid-cols-2" : "grid-cols-3"}`}
+    >
       {job.variations.map((v, i) => {
         const made = (v.status === "ready" || v.status === "refining") && v.poster;
         return (
