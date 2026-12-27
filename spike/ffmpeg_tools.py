@@ -65,20 +65,30 @@ def ffmpeg_threads() -> int | None:
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
 
 
+# The heaviest video we accept, 90 seconds of 4K at 60 frames, needs about 20
+# seconds for its longest step on two threads. A command that hangs would
+# otherwise hold its place in the line for ever, with the customer watching it.
+RUN_LIMIT_S = 300
+
+
 def run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess:
     """Run a command, raising with ffmpeg's own stderr on failure.
 
     ffmpeg's errors are genuinely informative; swallowing them and raising a
     generic 'command failed' is how you lose an afternoon.
     """
-    proc = subprocess.run(
-        args,
-        cwd=str(cwd) if cwd else None,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    try:
+        proc = subprocess.run(
+            args,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=RUN_LIMIT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{Path(args[0]).name} was still running after {RUN_LIMIT_S} seconds") from None
     if proc.returncode != 0:
         tail = "\n".join((proc.stderr or "").strip().splitlines()[-25:])
         raise RuntimeError(f"{Path(args[0]).name} failed ({proc.returncode}):\n{tail}")

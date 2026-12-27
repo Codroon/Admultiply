@@ -1,8 +1,9 @@
 """Render an EDL into finished 9:16 micro-ads.
 
-One ffmpeg invocation per variation, built as a single filter_complex: trim,
-concat, reframe, caption, encode. No intermediate files and no double encode,
-which keeps quality up and wall-clock down.
+The sound is put together here, sample by sample. The picture is one ffmpeg
+invocation per variation, built as a single filter_complex: trim, join,
+reframe, caption, encode. It is encoded once, which keeps quality up and
+wall-clock down.
 
 Text (captions *and* watermark) all goes through one ASS subtitle file rather
 than drawtext. libass handles font fallback and outlines properly, and it
@@ -11,9 +12,13 @@ dodges drawtext's fontconfig dependency, which is a common failure on Windows.
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import time
+import wave
+from array import array
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +47,7 @@ MIN_JOIN = 0.04
 # in a feed the first third of a second is where a viewer decides to stay. The
 # sound still rises over a blink so it cannot start with a click.
 AUDIO_FADE_IN = 0.03
+SOUND_RATE = 48_000
 EDGE_FADE_OUT = 0.25  # the picture; the sound has its own, Variation.settle
 
 # "crop" fills the frame and loses the sides; "blur" keeps the whole frame over
@@ -315,6 +321,79 @@ def rendered_duration(variation: Variation, source: SourceInfo) -> float:
     return sum(durations) - sum(_joins(variation, durations))
 
 
+def _write_sound(
+    source: SourceInfo, segments: list[Segment], joins: list[float], settle: float, path: Path
+) -> None:
+    """The sound of the finished clip, as a WAV file.
+
+    FFmpeg reads the ad's sound and that is all it does here. Its own filters
+    for joining pieces cannot be trusted with a clip that plays a late line
+    before an early one: `acrossfade` in version 7 and `amix` in version 9 both
+    left silence behind, some of the time. This is adding up numbers, and gives
+    the same answer everywhere.
+    """
+    whole = path.with_suffix(".whole.wav")
+    run([
+        binary("ffmpeg"), "-y", "-v", "error",
+        "-t", f"{max(s.end for s in segments) + 0.5:.3f}", "-vn", "-i", str(source.path.resolve()),
+        "-map", "0:a:0", "-af",
+        # Starts at the same zero as the picture, and as what was listened to.
+        f"aresample={SOUND_RATE}:async=1:first_pts=0,"
+        "aformat=sample_fmts=s16:channel_layouts=mono|stereo",
+        str(whole.resolve()),
+    ])
+    try:
+        with wave.open(str(whole), "rb") as w:
+            channels = w.getnchannels()
+            ad = array("h", w.readframes(w.getnframes()))
+    finally:
+        whole.unlink(missing_ok=True)
+
+    def samples(seconds: float) -> int:
+        return round(seconds * SOUND_RATE)
+
+    def fade(piece: array, first: int, frames: int, up: bool, curve: Callable[[float], float]) -> None:
+        for k in range(frames):
+            gain = curve((k if up else frames - k) / frames)
+            for c in range(channels):
+                at = (first + k) * channels + c
+                piece[at] = int(piece[at] * gain)
+
+    # Equal power. A straight crossfade of two sounds that have nothing to do
+    # with each other dips about 6dB in the middle, an audible stumble.
+    def even(x: float) -> float:
+        return math.sin(x * math.pi / 2)
+
+    durations = [s.duration for s in segments]
+    total = samples(sum(durations) - sum(joins))
+    out = array("h", bytes(2 * total * channels))
+    for i, (seg, begins) in enumerate(zip(segments, offsets(durations, joins))):
+        first, at = samples(seg.start) * channels, samples(begins)
+        frames = min(samples(seg.duration), total - at)
+        piece = ad[first: first + frames * channels]
+        # An ad's sound can end before its picture does.
+        piece.extend(array("h", bytes(2 * (frames * channels - len(piece)))))
+        over = min(samples(joins[i - 1]), frames) if i > 0 else 0
+        if over:
+            fade(piece, 0, over, True, even)
+        if i < len(joins):
+            leaving = min(samples(joins[i]), frames)
+            fade(piece, frames - leaving, leaving, False, even)
+        for k in range(over * channels):
+            both = out[at * channels + k] + piece[k]
+            out[at * channels + k] = max(-32768, min(32767, both))
+        out[(at + over) * channels: (at + frames) * channels] = piece[over * channels:]
+
+    fade(out, 0, min(samples(AUDIO_FADE_IN), total), True, float)
+    settling = min(samples(settle), total)
+    fade(out, total - settling, settling, False, float)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(SOUND_RATE)
+        w.writeframes(out.tobytes())
+
+
 def build_filtergraph(
     variation: Variation,
     source: SourceInfo,
@@ -324,8 +403,7 @@ def build_filtergraph(
     content_crop: ContentCrop | None = None,
     watermark_input: int | None = None,
 ) -> str:
-    """The filter graph. Input number i is the picture for segment i, read from
-    `_read_from`, and the one after the last is the sound of the whole ad."""
+    """The picture. Input number i is the ad, read from `_read_from` of segment i."""
     segments = _clamped(variation, source)
     durations = [s.duration for s in segments]
     joins = _joins(variation, durations)
@@ -352,13 +430,6 @@ def build_filtergraph(
             f"[{i}:v]trim=start={seg.start - seg.lead - at:.3f}:end={seg.end + seg.tail - at:.3f},"
             f"setpts=PTS-STARTPTS,fps={TARGET_FPS}{hold},format=yuv420p,setsar=1[v{i}]"
         )
-        if source.has_audio:
-            # Padded to the length it should have: an ad's sound can end before
-            # its picture, and a short piece would pull every later one early.
-            parts.append(
-                f"[{n}:a]atrim=start={seg.start:.3f}:end={seg.end:.3f},"
-                f"asetpts=PTS-STARTPTS,apad=whole_dur={seg.duration:.3f}[a{i}]"
-            )
 
     # Chain the joins. xfade's offset is measured from the start of its first
     # input, so it walks forward with the running length, which itself shrinks
@@ -366,22 +437,15 @@ def build_filtergraph(
     # on one side and `lead` on the other, and overlaps by exactly that much
     # more, so the two never drift apart.
     running = durations[0] + (segments[0].tail if n > 1 else 0.0)
-    v_prev, a_prev = "[v0]", "[a0]"
+    v_prev = "[v0]"
     for i in range(1, n):
         over = max(1 / TARGET_FPS, joins[i - 1] + segments[i - 1].tail + segments[i].lead)
-        v_out, a_out = f"[vx{i}]", f"[ax{i}]"
+        v_out = f"[vx{i}]"
         parts.append(
             f"{v_prev}[v{i}]xfade=transition=fade:duration={over:.3f}:"
             f"offset={max(0.0, running - over):.3f}{v_out}"
         )
         v_prev = v_out
-        if source.has_audio:
-            # Equal-power curves. A linear crossfade of two uncorrelated
-            # signals dips about 6dB at the midpoint, an audible stumble.
-            parts.append(
-                f"{a_prev}[a{i}]acrossfade=d={joins[i - 1]:.3f}:c1=qsin:c2=qsin{a_out}"
-            )
-            a_prev = a_out
         running += durations[i] + segments[i].lead + segments[i].tail - over
     last_v = v_prev
 
@@ -417,13 +481,6 @@ def build_filtergraph(
         f"{last_v}fade=t=out:st={max(0.0, total - EDGE_FADE_OUT):.3f}:"
         f"d={EDGE_FADE_OUT:.3f}[vout]"
     )
-    if source.has_audio:
-        parts.append(
-            f"{a_prev}afade=t=in:st=0:d={AUDIO_FADE_IN:.3f},"
-            f"afade=t=out:st={max(0.0, total - variation.settle):.3f}:"
-            f"d={variation.settle:.3f}[aout]"
-        )
-
     return ";".join(parts)
 
 
@@ -487,8 +544,7 @@ def render_variation(
     # The picture once for every shot, each opened where that shot is. Opened
     # once for all of them, a clip that plays a late line first has to hold
     # every frame of the earlier ones until their turn: 3 GB for fifteen
-    # seconds. Sound weighs next to nothing, so it is read once from the start,
-    # which keeps it to the sample where it was measured and listened to.
+    # seconds.
     for seg in shots:
         at = _read_from(seg)
         if threads:
@@ -497,8 +553,10 @@ def render_variation(
             "-ss", f"{at:.3f}", "-t", f"{seg.end + max(0.0, seg.tail) - at + 0.5:.3f}",
             "-an", "-i", str(source.path.resolve()),
         ]
+    sound = out_dir / f"{stem}.wav"
     if source.has_audio:
-        args += ["-vn", "-i", str(source.path.resolve())]
+        _write_sound(source, shots, _joins(variation, durations), variation.settle, sound)
+        args += ["-i", sound.name]
     if badge:
         # An input, not a filter argument, so its absolute path needs none of
         # the escaping a path inside the filter graph would.
@@ -508,7 +566,7 @@ def render_variation(
         "-map", "[vout]",
     ]
     if source.has_audio:
-        args += ["-map", "[aout]", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
+        args += ["-map", f"{len(shots)}:a", "-c:a", "aac", "-b:a", "128k"]
     else:
         args += ["-an"]
     args += [
@@ -522,7 +580,10 @@ def render_variation(
     ]
 
     started = time.perf_counter()
-    run(args, cwd=out_dir)
+    try:
+        run(args, cwd=out_dir)
+    finally:
+        sound.unlink(missing_ok=True)
     elapsed = time.perf_counter() - started
 
     if ass_name and not keep_ass:

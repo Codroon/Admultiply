@@ -15,6 +15,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+from array import array
 from pathlib import Path
 from unittest import mock
 
@@ -446,9 +447,40 @@ class Rendering(unittest.TestCase):
         with mock.patch("render.run", wraps=render.run) as go:
             self.cut("inputs", Segment(9.0, 11.0), Segment(4.5, 7.5), Segment(0.5, 3.0), joins=[0.1, 0.1])
         args = go.call_args.args[0]
-        self.assertEqual(args.count("-an"), 3)
-        self.assertEqual(args.count(str(self.ad.resolve())), 4, "three pictures and one sound")
+        self.assertEqual(args.count(str(self.ad.resolve())), 3)
         self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "-ss"], ["8.000", "3.500", "0.000"])
+
+    def test_the_sound_follows_the_order_and_never_drops_out(self):
+        """FFmpeg's own ways of joining sound went silent on clips like these,
+        each version on different ones."""
+        ad = self.dir / "tones.mp4"
+        ffmpeg(
+            "-f", "lavfi", "-i", "color=red:s=180x320:r=30:d=9",
+            "-f", "lavfi", "-i", "sine=f=300:d=3", "-f", "lavfi", "-i", "sine=f=900:d=3",
+            "-f", "lavfi", "-i", "sine=f=2700:d=3",
+            "-filter_complex", "[1][2][3]concat=n=3:v=0:a=1[a]", "-map", "0:v", "-map", "[a]",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(ad),
+        )
+        v = Variation("tones", "", joins=[0.2, 0.1], segments=[
+            Segment(6.5, 8.5), Segment(0.5, 2.5), Segment(3.5, 5.5),
+        ])
+        clip = render.render_variation(v, probe(ad), self.dir / "tones")
+        raw = subprocess.run(
+            [binary("ffmpeg"), "-v", "error", "-i", str(clip.output), "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+            capture_output=True, check=True,
+        ).stdout
+        sound = array("h", raw)
+        self.assertAlmostEqual(len(sound) / 8000, 5.7, delta=0.1)
+
+        def pitch(a, b):
+            part = sound[int(a * 8000): int(b * 8000)]
+            return sum((x < 0) != (y < 0) for x, y in zip(part, part[1:])) / 2 / (b - a)
+
+        for (a, b), hz in [((0.2, 1.7), 2700), ((2.1, 3.5), 300), ((4.0, 5.2), 900)]:
+            self.assertAlmostEqual(pitch(a, b), hz, delta=hz * 0.03)
+        loud = [max(sound[i: i + 400]) for i in range(400, len(sound) - 3200, 400)]
+        self.assertGreater(min(loud), 0.5 * max(loud), "a hole in the sound")
+        self.assertEqual(list((self.dir / "tones").glob("*.wav")), [])
 
     def test_a_held_first_frame_hides_the_shot_before_it(self):
         v, clip = self.cut("hold", Segment(3.8, 7.5, lead=-0.2))
