@@ -450,6 +450,24 @@ class Rendering(unittest.TestCase):
         self.assertEqual(args.count(str(self.ad.resolve())), 3)
         self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "-ss"], ["8.000", "3.500", "0.000"])
 
+    def test_a_very_short_join_never_skips_into_the_next_shot(self):
+        """A join is hardly more than a frame long. When rounding left the first
+        shot a frame short of it, the picture jumped ahead by as much as had
+        already played, and stopped that much before the sound did."""
+        for k in (9, 18, 27):
+            with self.subTest(k=k):
+                start, length = round(0.5 + k * 0.0371, 3), 1.5 + k / 300
+                v, clip = self.cut(
+                    f"short{k}", Segment(start, round(start + length, 3)), Segment(5.0, 9.5), joins=[0.04]
+                )
+                self.assertEqual(check.faults(clip.output, clip.duration, v, self.source), [])
+                # The ad turns from green to blue at 8s, 3s into the second shot.
+                turns = length - 0.04 + 3.0
+                r, g, b = colour(clip.output, turns - 0.15)
+                self.assertGreater(g, 180)
+                r, g, b = colour(clip.output, turns + 0.15)
+                self.assertGreater(b, 180)
+
     def test_the_sound_follows_the_order_and_never_drops_out(self):
         """FFmpeg's own ways of joining sound went silent on clips like these,
         each version on different ones."""
@@ -497,6 +515,15 @@ class Rendering(unittest.TestCase):
         )
         found = check.faults(black, 2.0, Variation("a", "", segments=[Segment(0.5, 2.5)]), self.source)
         self.assertIn("it opens on a black frame", found)
+
+    def test_a_picture_that_stops_before_the_sound_is_noticed(self):
+        early = self.dir / "early.mp4"
+        ffmpeg(
+            "-f", "lavfi", "-i", "color=red:s=1080x1920:r=30:d=1", "-f", "lavfi", "-i", "sine=duration=3",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(early),
+        )
+        found = check.faults(early, 3.0, Variation("a", "", segments=[Segment(0.5, 3.5)]), self.source)
+        self.assertEqual(found, ["its picture runs 1.00s and should run 3.00s"])
 
     def test_a_bad_clip_is_made_again_once_and_then_fails(self):
         footage = mock.Mock(source=self.source, content_crop=None)

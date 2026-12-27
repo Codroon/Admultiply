@@ -41,6 +41,22 @@ def _has_sound(path: Path, start: float = 0.0, length: float | None = None) -> b
     return any(1 < b < 255 for b in raw)
 
 
+def _picture_length(path: Path) -> float:
+    """How long the picture itself runs. The file is as long as its longest
+    part, so a picture that stops early hides behind the sound."""
+    raw = subprocess.run(
+        [
+            binary("ffprobe"), "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=duration", "-of", "csv=p=0", str(path),
+        ],
+        capture_output=True, text=True,
+    ).stdout.strip()
+    try:
+        return float(raw)
+    except ValueError:
+        return 0.0
+
+
 def picture_id(path: Path) -> str:
     """A fingerprint of the video stream, the same for two files that show the
     same thing whatever they are called."""
@@ -63,6 +79,9 @@ def faults(clip: Path, planned: float, variation: Variation, source: SourceInfo)
         out.append(f"it is {info.width}x{info.height}")
     if abs(info.duration - planned) > 0.4:
         out.append(f"it runs {info.duration:.2f}s and should run {planned:.2f}s")
+    picture = _picture_length(clip)
+    if abs(picture - planned) > 0.1:
+        out.append(f"its picture runs {picture:.2f}s and should run {planned:.2f}s")
 
     first = variation.segments[0]
     if _brightness(clip, 0.0) < BLACK and _brightness(source.path, first.start - first.lead) > NOT_BLACK:

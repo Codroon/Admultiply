@@ -321,6 +321,35 @@ def rendered_duration(variation: Variation, source: SourceInfo) -> float:
     return sum(durations) - sum(_joins(variation, durations))
 
 
+def _picture_times(
+    segments: list[Segment], durations: list[float], joins: list[float]
+) -> tuple[list[int], list[int]]:
+    """The frame of the clip each shot's picture opens on, and the one it is
+    gone by.
+
+    In whole frames, because xfade works in them. A join can be little more than
+    one frame long, and a shot that rounding leaves one frame short of its join
+    makes xfade skip as far into the next shot as the clip had already run.
+
+    The picture runs past the sound by `tail` on one side and `lead` on the
+    other, so two shots overlap by that much more than their sound does.
+    """
+    n = len(segments)
+    begins = offsets(durations, joins)
+    opens = [0] + [
+        round((begins[i] - segments[i].lead) * TARGET_FPS) for i in range(1, n)
+    ]
+    closes = [
+        max(
+            round((begins[i] + durations[i] + segments[i].tail) * TARGET_FPS),
+            opens[i + 1] + 1,
+        )
+        for i in range(n - 1)
+    ]
+    closes.append(max(round((begins[-1] + durations[-1]) * TARGET_FPS), opens[-1] + 1))
+    return opens, closes
+
+
 def _write_sound(
     source: SourceInfo, segments: list[Segment], joins: list[float], settle: float, path: Path
 ) -> None:
@@ -409,44 +438,41 @@ def build_filtergraph(
     joins = _joins(variation, durations)
     total = sum(durations) - sum(joins)
     n = len(segments)
+    opens, closes = _picture_times(segments, durations, joins)
     parts: list[str] = []
 
     for i, seg in enumerate(segments):
         at = _read_from(seg)
+        first = seg.start - (seg.lead if i > 0 else 0.0) - at
         # xfade demands both inputs share a frame rate, pixel format and aspect,
         # so each shot is normalised before the join rather than after. Trimmed
         # streams can be variable-frame-rate, which xfade silently mishandles.
         #
-        # When the ad changes shot just after the very first word, the picture
-        # starts at the new shot and holds its first frame until the sound
-        # catches up. A few held frames cannot be seen; a flash of the wrong
-        # shot is the first thing anyone would see. The end works the same way.
-        hold = ""
-        if i == 0 and seg.lead < 0:
-            hold += f",tpad=start_duration={-seg.lead:.3f}:start_mode=clone"
-        if i == n - 1 and seg.tail < 0:
-            hold += f",tpad=stop_duration={-seg.tail:.3f}:stop_mode=clone"
+        # Every shot is then made exactly as many frames as it needs, holding
+        # its first or last one to fill a gap. Usually that is one frame or
+        # none. It is more when the ad changes shot just after the very first
+        # word: the picture starts at the new shot and holds until the sound
+        # catches up, because a few held frames cannot be seen, and a flash of
+        # the wrong shot is the first thing anyone would see.
+        frames = closes[i] - opens[i]
         parts.append(
-            f"[{i}:v]trim=start={seg.start - seg.lead - at:.3f}:end={seg.end + seg.tail - at:.3f},"
-            f"setpts=PTS-STARTPTS,fps={TARGET_FPS}{hold},format=yuv420p,setsar=1[v{i}]"
+            f"[{i}:v]trim=start={seg.start - seg.lead - at:.3f}:end={seg.end + seg.tail - at - 0.002:.3f},"
+            f"setpts=PTS-{first:.3f}/TB,fps={TARGET_FPS}:start_time=0,"
+            f"tpad=stop={frames}:stop_mode=clone,trim=end_frame={frames},"
+            f"format=yuv420p,setsar=1[v{i}]"
         )
 
     # Chain the joins. xfade's offset is measured from the start of its first
-    # input, so it walks forward with the running length, which itself shrinks
-    # by one overlap at every join. The picture runs past the sound by `tail`
-    # on one side and `lead` on the other, and overlaps by exactly that much
-    # more, so the two never drift apart.
-    running = durations[0] + (segments[0].tail if n > 1 else 0.0)
+    # input, which here is the start of the clip.
     v_prev = "[v0]"
     for i in range(1, n):
-        over = max(1 / TARGET_FPS, joins[i - 1] + segments[i - 1].tail + segments[i].lead)
         v_out = f"[vx{i}]"
         parts.append(
-            f"{v_prev}[v{i}]xfade=transition=fade:duration={over:.3f}:"
-            f"offset={max(0.0, running - over):.3f}{v_out}"
+            f"{v_prev}[v{i}]xfade=transition=fade:"
+            f"duration={(closes[i - 1] - opens[i]) / TARGET_FPS:.4f}:"
+            f"offset={opens[i] / TARGET_FPS:.4f}{v_out}"
         )
         v_prev = v_out
-        running += durations[i] + segments[i].lead + segments[i].tail - over
     last_v = v_prev
 
     # Strip baked-in letterbox/pillarbox bars before reframing, or we end up
