@@ -25,6 +25,8 @@ export function Subscription() {
   const [busy, setBusy] = useState(false);
 
   const current = getPlan(plan);
+  // More than the plan gives is possible: free tokens left over come along on
+  // the first move to a paid plan. Then what is left says more than what is used.
   const used = Math.max(0, current.tokens - tokens);
   const cta = upgradeCta(plan);
 
@@ -88,7 +90,9 @@ export function Subscription() {
 
         <Meter value={used} max={current.tokens} label="Tokens used" className="mt-6" />
         <p className={`mt-2.5 text-xs ${muted}`}>
-          {used} of {current.tokens} tokens used this cycle
+          {tokens > current.tokens
+            ? `${tokens} tokens left this cycle`
+            : `${used} of ${current.tokens} tokens used this cycle`}
           {when ? `. ${when}` : ""}
         </p>
       </Card>

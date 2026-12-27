@@ -5,8 +5,9 @@ import { firstHdPlan } from "@/lib/plans";
  *
  * NOTE FOR REVIEW: the answers below are drawn from how the product actually
  * behaves today, but three of them are policy rather than code and need the
- * client's sign-off before launch: whether unused tokens roll over (the answer
- * here matches the landing FAQ, which says they do not), whether there will
+ * client's sign-off before launch: whether unused tokens roll over (they do
+ * not, except that free ones left over come along on the first move to a paid
+ * plan, which the client asked for on 25 December 2026), whether there will
  * ever be a pay-per-video option, and the refund position, which is why no
  * refund question is answered here rather than guessed at.
  *
@@ -30,7 +31,7 @@ export const pricingFaqs = (onSite: boolean): { q: string; a: string }[] => [
   },
   {
     q: "Do unused tokens roll over into the next month?",
-    a: "No. Tokens refresh at the start of each billing cycle and unused ones do not carry over, so it is worth picking the plan that matches what you actually upload rather than the largest one.",
+    a: "No. Tokens refresh at the start of each billing cycle and unused ones do not carry over, so it is worth picking the plan that matches what you actually upload rather than the largest one. There is one exception. The first time you move from Free to a paid plan, the free tokens you have left are added to your first month.",
   },
   {
     q: "Can I upgrade my account at any time?",

@@ -19,7 +19,7 @@ const faqs = [
   },
   {
     q: "What is a video token?",
-    a: "Each token lets you repurpose one winning ad into new micro variations. Tokens refresh every month based on your plan, and unused tokens don't roll over.",
+    a: "Each token lets you repurpose one winning ad into new micro variations. Tokens refresh every month based on your plan, and unused tokens don't roll over. The one exception is your first move from Free to a paid plan: the free tokens you have left are added to your first month.",
   },
   {
     q: "What video formats and lengths are supported?",

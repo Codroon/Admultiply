@@ -29,8 +29,9 @@ export const metadata: Metadata = {
    lib/company.ts and appears here once it is filled in.
 
    Positions that are the client's, because they are policy and not fact:
-   unused tokens do not roll over ("Plans and tokens", which matches the
-   pricing FAQ), and refunds. The refund position is no longer a guess: the
+   unused tokens do not roll over, except the free ones on the first move to a
+   paid plan ("Plans and tokens", which matches both FAQs and
+   supabase/migrations/0007_free_tokens_carry.sql), and refunds. The refund position is no longer a guess: the
    client supplied the Refund and Cancellation Policy on 16 December 2026,
    and "Paid plans, cancelling and refunds" says the same things in short
    and links to it. Keep the two in step.
@@ -143,7 +144,9 @@ const SECTIONS: LegalSection[] = [
           plan sets how many tokens you receive each month and what you can
           download, including whether downloads carry an AdMultiply watermark.
           Tokens are added at the start of each monthly period and unused
-          tokens do not carry over to the next one.
+          tokens do not carry over to the next one. There is one exception.
+          The first time you move from the Free plan to a paid plan, the free
+          tokens you have left are added to your first month.
         </p>
         <p>
           If a job fails because of a problem on our side, the token is
@@ -368,7 +371,7 @@ export default function TermsPage() {
     <LegalPage
       path="/terms"
       title="Terms of Service"
-      updated="24 December 2026"
+      updated="28 December 2026"
       intro={
         <p>
           These terms are the agreement between you and {COMPANY.legalName}{" "}
