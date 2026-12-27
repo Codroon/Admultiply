@@ -233,11 +233,17 @@ outside uptime check at `/health` as well. Tests: `python -m unittest
 test_monitor`.
 
 **Sizing.** The image defaults to three jobs at once, two cuts of a job at
-once, and 2 threads per render. Measured: FFmpeg left to choose its own thread
-count took one per host CPU and one render peaked at 913 MB. Capped at 2, a
-cut peaks at 263 MB, so a job is about 525 MB at its worst, and three jobs
-with two re-cuts and the API is about 2.2 GB. That needs a paid Railway plan.
-On a service with 1 GB, set `MAX_CONCURRENT_JOBS=1` and `REFINE_CONCURRENCY=1`.
+once, and 2 threads per render. Left to choose its own thread count FFmpeg takes
+one per host CPU, and one render peaked at 913 MB. Measured in December 2026 with
+the 2 threads and a 1080x1920 phone video: a cut peaks at about 400 MB, so a job
+is about 800 MB at its worst, and three jobs with two re-cuts and the API are
+about 3.5 GB. That needs a paid Railway plan. On a service with 1 GB, set
+`MAX_CONCURRENT_JOBS=1`, `RENDER_WORKERS=1` and `REFINE_CONCURRENCY=1`. With a 4K
+upload a cut peaks at about 660 MB.
+
+The picture of every shot is its own input to FFmpeg, opened where that shot is.
+Keep it that way: with one input for all, a cut that opens on a late line held
+every earlier frame in memory, 3 GB of them.
 
 A job is about a minute, most of it waiting on the models. Three at once is
 well over ninety an hour. Anything beyond that waits, and the dashboard tells

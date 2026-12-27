@@ -14,10 +14,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # Sized for a paid Railway plan, measured rather than guessed. FFmpeg is capped
 # at 2 threads because left to itself it takes one per host CPU, and one render
-# then peaked at 913 MB. Capped, a cut peaks at 263 MB and a job renders two
-# cuts at once, so a job is about 525 MB at its worst.
+# then peaked at 913 MB. Capped, a cut peaks at about 400 MB and a job renders
+# two cuts at once, so a job is about 800 MB at its worst.
 #
-# Three jobs at once, plus two re-cuts, plus the API comes to about 2.2 GB.
+# Three jobs at once, plus two re-cuts, plus the API comes to about 3.5 GB.
 # Most of a job is spent waiting on the analysis, not rendering, so the three
 # rarely peak together. On a service with 1 GB, set MAX_CONCURRENT_JOBS=1 and
 # REFINE_CONCURRENCY=1 in Railway's variables, or renders will be killed for

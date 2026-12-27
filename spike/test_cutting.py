@@ -440,6 +440,16 @@ class Rendering(unittest.TestCase):
         r, g, b = colour(clip.output, 4.5)
         self.assertGreater(r, 180)
 
+    def test_every_shot_is_read_from_its_own_place(self):
+        """Read once for all of them, a clip that opens on a late line held
+        every earlier frame in memory: 3 GB for a phone video."""
+        with mock.patch("render.run", wraps=render.run) as go:
+            self.cut("inputs", Segment(9.0, 11.0), Segment(4.5, 7.5), Segment(0.5, 3.0), joins=[0.1, 0.1])
+        args = go.call_args.args[0]
+        self.assertEqual(args.count("-an"), 3)
+        self.assertEqual(args.count(str(self.ad.resolve())), 4, "three pictures and one sound")
+        self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "-ss"], ["8.000", "3.500", "0.000"])
+
     def test_a_held_first_frame_hides_the_shot_before_it(self):
         v, clip = self.cut("hold", Segment(3.8, 7.5, lead=-0.2))
         self.assertAlmostEqual(probe(clip.output).duration, 3.7, delta=0.1)

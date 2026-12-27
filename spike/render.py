@@ -293,6 +293,12 @@ def _clamped(variation: Variation, source: SourceInfo) -> list[Segment]:
     return out
 
 
+def _read_from(seg: Segment) -> float:
+    """Where in the ad to start reading for this segment: a second early, so
+    the first frame it needs is there whatever the rounding."""
+    return round(max(0.0, seg.start - max(0.0, seg.lead) - 1.0), 3)
+
+
 def _joins(variation: Variation, durations: list[float]) -> list[float]:
     """How long the sound overlaps at each join, never a whole shot's worth."""
     n = max(0, len(durations) - 1)
@@ -318,6 +324,8 @@ def build_filtergraph(
     content_crop: ContentCrop | None = None,
     watermark_input: int | None = None,
 ) -> str:
+    """The filter graph. Input number i is the picture for segment i, read from
+    `_read_from`, and the one after the last is the sound of the whole ad."""
     segments = _clamped(variation, source)
     durations = [s.duration for s in segments]
     joins = _joins(variation, durations)
@@ -326,6 +334,7 @@ def build_filtergraph(
     parts: list[str] = []
 
     for i, seg in enumerate(segments):
+        at = _read_from(seg)
         # xfade demands both inputs share a frame rate, pixel format and aspect,
         # so each shot is normalised before the join rather than after. Trimmed
         # streams can be variable-frame-rate, which xfade silently mishandles.
@@ -340,14 +349,14 @@ def build_filtergraph(
         if i == n - 1 and seg.tail < 0:
             hold += f",tpad=stop_duration={-seg.tail:.3f}:stop_mode=clone"
         parts.append(
-            f"[0:v]trim=start={seg.start - seg.lead:.3f}:end={seg.end + seg.tail:.3f},"
+            f"[{i}:v]trim=start={seg.start - seg.lead - at:.3f}:end={seg.end + seg.tail - at:.3f},"
             f"setpts=PTS-STARTPTS,fps={TARGET_FPS}{hold},format=yuv420p,setsar=1[v{i}]"
         )
         if source.has_audio:
             # Padded to the length it should have: an ad's sound can end before
             # its picture, and a short piece would pull every later one early.
             parts.append(
-                f"[0:a]atrim=start={seg.start:.3f}:end={seg.end:.3f},"
+                f"[{n}:a]atrim=start={seg.start:.3f}:end={seg.end:.3f},"
                 f"asetpts=PTS-STARTPTS,apad=whole_dur={seg.duration:.3f}[a{i}]"
             )
 
@@ -444,7 +453,8 @@ def render_variation(
     out_path = out_dir / f"{stem}.mp4"
 
     total = rendered_duration(variation, source)
-    durations = [s.duration for s in _clamped(variation, source)]
+    shots = _clamped(variation, source)
+    durations = [s.duration for s in shots]
     captions = remap_captions(variation, offsets(durations, _joins(variation, durations)))
 
     # The badge image when it is there; the old text line only if the asset
@@ -467,14 +477,28 @@ def render_variation(
         fit=fit,
         ass_name=ass_name,
         content_crop=content_crop,
-        watermark_input=1 if badge else None,
+        watermark_input=len(shots) + source.has_audio if badge else None,
     )
 
     threads = ffmpeg_threads()
     args = [binary("ffmpeg"), "-y"]
     if threads:
         args += ["-filter_complex_threads", str(threads)]
-    args += ["-i", str(source.path.resolve())]
+    # The picture once for every shot, each opened where that shot is. Opened
+    # once for all of them, a clip that plays a late line first has to hold
+    # every frame of the earlier ones until their turn: 3 GB for fifteen
+    # seconds. Sound weighs next to nothing, so it is read once from the start,
+    # which keeps it to the sample where it was measured and listened to.
+    for seg in shots:
+        at = _read_from(seg)
+        if threads:
+            args += ["-threads", str(threads)]
+        args += [
+            "-ss", f"{at:.3f}", "-t", f"{seg.end + max(0.0, seg.tail) - at + 0.5:.3f}",
+            "-an", "-i", str(source.path.resolve()),
+        ]
+    if source.has_audio:
+        args += ["-vn", "-i", str(source.path.resolve())]
     if badge:
         # An input, not a filter argument, so its absolute path needs none of
         # the escaping a path inside the filter graph would.
