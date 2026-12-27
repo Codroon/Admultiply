@@ -43,7 +43,8 @@ on Railway:
     ALLOWED_ORIGINS      comma separated origins the dashboard is served from;
                          a `*` in an entry matches one label, for preview URLs
     MAX_UPLOAD_MB        largest source file accepted, default 500
-    MAX_SOURCE_SECONDS   longest source video accepted, default 90
+    MAX_SOURCE_SECONDS   longest source video accepted, default 90 (the
+                         shortest is 15, see assemble.py)
     MAX_CONCURRENT_JOBS  jobs worked on at once; the rest wait, default 2
     MAX_ACTIVE_PER_USER  jobs one customer may have in flight, default 2
     MAX_JOBS_PER_HOUR    uploads accepted per hour, everyone together, default 60
@@ -79,11 +80,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from assemble import GRACE, MIN_AD_SECONDS
 from config import setting
+from director import MAX_REFINES, REFINE_INTENTS, Direction, NotEnough
 from ffmpeg_tools import binary, probe, run as ffrun
 from monitor import Alerts, resend, watch
 from pipeline import Options, refine as pipeline_refine, run
-from plan import MAX_REFINES, REFINE_INTENTS
 from render import (
     WATERMARK_IMAGE,
     WATERMARK_MIDDLE_IMAGE,
@@ -93,7 +95,6 @@ from render import (
 )
 from storage import LocalStorage, R2Storage
 from store import LocalStore, StoreError, SupabaseStore, now_iso
-from understand import Brief
 
 log = logging.getLogger("admultiply")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -234,7 +235,7 @@ DETAIL = {
     "analyzing": "Watching the footage…",
     "transcribing": "Listening to every word…",
     "understanding": "Understanding the story…",
-    "planning": "Writing three storylines…",
+    "planning": "Writing your storylines…",
     "ready": "",
 }
 
@@ -419,11 +420,11 @@ def _customer_reason(error: Exception) -> str:
     and the log gets the rest. The exception is the one failure that is about
     their video and that they can act on.
     """
-    if str(error).startswith("This ad has no dialogue"):
+    if isinstance(error, NotEnough):
         return (
-            "This ad has no dialogue to cut on, and we could not read enough "
-            "from the picture alone. Your token has been returned. Upload an "
-            "ad with a voiceover, or try again."
+            "We could not find two different clips worth running in this video, "
+            "so your token has been returned. A longer ad, or one with more "
+            "going on in it, gives us more to work with."
         )
     return GENERIC_FAILURE
 
@@ -490,6 +491,8 @@ def _store_version(
         # before it did have no such line, and for those the player still
         # draws the word itself.
         "marked": True,
+        # Which parts of the ad it shows. The next re-cut starts from here.
+        "picks": why.get("picks") or [],
     }
 
 
@@ -668,6 +671,8 @@ def _present(
         "planned": state.get("planned") or [],
         "variations": [_present_variation(v, hd) for v in (state.get("variations") or [])],
         "warnings": state.get("warnings") or [],
+        # One sentence for the customer about this set of cuts, or nothing.
+        "note": state.get("note") or "",
         "source_s": state.get("source_s"),
         # Which copy the links above point at, so the dashboard can say so.
         "quality": "hd" if hd else "low",
@@ -717,7 +722,7 @@ def _process(row: dict) -> None:
             text = (
                 f"{done} of {total} cuts ready…"
                 if done.isdigit() and done != "0"
-                else "Cutting your three micro-ads…"
+                else "Cutting your micro-ads…"
             )
         else:
             text = DETAIL.get(stage, detail)
@@ -725,20 +730,22 @@ def _process(row: dict) -> None:
             live.state.update(stage=stage, detail=text)
         save()
 
-    def on_plan(variations: list[dict], brief: Brief) -> None:
+    def on_plan(variations: list[dict], direction: Direction) -> None:
         # Size the slots now that the count is known. The cuts render in
         # parallel and land in any order, so each one is placed at its own
         # index; a slot still waiting stays null, which the dashboard reads as
-        # "not ready yet".
+        # "not ready yet". There are three of them, or two when a third would
+        # have been a repeat, and the note then says so.
         with live.lock:
             live.state.update(
-                category=brief.format,
-                product=brief.product,
+                category=direction.format,
+                product=direction.product,
                 planned=[
                     {"strategy": v["strategy"], "title": v["title"], "logline": v["logline"]}
                     for v in variations
                 ],
                 variations=[None] * len(variations),
+                note=direction.note,
             )
         save()
 
@@ -1147,6 +1154,11 @@ def create_job(
                 422,
                 f"That video is {info.duration:.0f} seconds long. The maximum is {MAX_SOURCE_SECONDS} seconds.",
             )
+        if info.duration < MIN_AD_SECONDS - GRACE:
+            raise refuse(
+                422,
+                f"That video is {info.duration:.0f} seconds long. The minimum is {MIN_AD_SECONDS:.0f} seconds.",
+            )
 
         source_key = _key(user["id"], job_id, source.name)
         queued_state = {
@@ -1192,6 +1204,23 @@ class RefineRequest(BaseModel):
     note: str = ""
 
 
+def _as_made(row: dict, index: int, variation: dict) -> dict:
+    """What one clip is right now, as a re-cut needs to know it: its name, its
+    idea and the parts of the ad it shows. A version records its own parts. The
+    first version of a job from before they did has them in the report."""
+    versions = variation.get("versions") or []
+    active = versions[min(max(int(variation.get("active", 0)), 0), len(versions) - 1)] if versions else {}
+    reported = (((row.get("state") or {}).get("report") or {}).get("variations") or [])
+    first = reported[index] if index < len(reported) else {}
+    return {
+        "strategy": variation.get("strategy", ""),
+        "title": active.get("title") or first.get("title", ""),
+        "logline": active.get("logline") or first.get("logline", ""),
+        "reframe": first.get("reframe", "blur"),
+        "picks": active.get("picks") or first.get("picks") or [],
+    }
+
+
 def _run_refine(row: dict, index: int, variation: dict, intent: str, note: str) -> None:
     job_id, user_id = row["id"], row["user_id"]
     n = len(variation["versions"]) + 1
@@ -1213,7 +1242,13 @@ def _run_refine(row: dict, index: int, variation: dict, intent: str, note: str) 
             outcome = pipeline_refine(
                 source,
                 work,
-                variation["strategy"],
+                _as_made(row, index, variation),
+                [
+                    _as_made(row, i, v)
+                    for i, v in enumerate((row.get("state") or {}).get("variations") or [])
+                    if v and i != index
+                ],
+                slot=index,
                 intent=intent,
                 note=note,
                 version=n,

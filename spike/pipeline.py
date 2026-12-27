@@ -2,48 +2,62 @@
 
     result = run(Path("ad.mp4"), Path("out/"), on_progress=print_stage)
 
-Everything the CLI and the API both need lives here; run_pipeline.py is a thin
-command-line wrapper and api.py will be a thin HTTP wrapper. The progress
-callback is what lets a job report "rendering 2 of 3" to a dashboard.
+Everything the command line and the API both need lives here; run_pipeline.py
+and api.py are thin wrappers round it. The progress callback is what lets a job
+report "2 of 3 cuts ready" to a dashboard.
 
 Stages, in order:
     probing -> analyzing -> transcribing -> understanding -> planning
     -> rendering -> ready   (or -> failed)
+
+    analyzing      TwelveLabs watches it while Whisper listens and FFmpeg
+    transcribing   measures it, all at once
+    understanding  the ad is divided into lines
+    planning       clips are written, reviewed and chosen
+    rendering      each clip is cut, then checked
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from ai import Spend
 from analyze import VisualAnalysis, analyze
-from config import cache_read, cache_write, file_fingerprint, load_env
-from edl import validate, warnings
+from assemble import Clip, to_variation
+from check import faults, picture_id
+from config import file_fingerprint, load_env
+from director import Direction, direct, recut
+from edl import EDL, Variation, overlap, validate
 from ffmpeg_tools import (
     ContentCrop,
     SourceInfo,
     TextBand,
     detect_content_crop,
-    detect_scene_cuts,
     detect_text_band,
     probe,
 )
+from lines import Line, read_lines
+from look import Look, look
 from net import ApiError
-from plan import PlanResult, make_plan, refine_storyline
-from render import RenderResult, render_variation
+from render import TARGET_H, TARGET_W, RenderResult, render_variation
 from transcribe import Transcript, transcribe
-from understand import Brief, understand
+
+log = logging.getLogger("admultiply")
 
 Progress = Callable[[str, str], None]
-# Fired once planning is done, with the storyline reasoning, so a UI can name
-# the three slots before any render exists.
-OnPlan = Callable[[list[dict], Brief], None]
-# Fired after each render lands, so a UI can reveal clips progressively.
+# Fired once planning is done, with what each clip is, so a UI can name the
+# slots before any render exists.
+OnPlan = Callable[[list[dict], Direction], None]
+# Fired after each clip is rendered and checked, so a UI can show them as they
+# land.
 OnClip = Callable[[int, RenderResult, dict], None]
 
 STAGES = ["probing", "analyzing", "transcribing", "understanding", "planning", "rendering", "ready"]
@@ -104,70 +118,209 @@ class Options:
     captions: bool = False
     watermark: str | None = None
     fit: str = "auto"  # auto | crop | blur
-    force_plan: bool = False
-    force_brief: bool = False
     force_transcript: bool = False
     force_visual: bool = False
 
 
 @dataclass
-class Result:
+class Footage:
+    """Everything that is known about an ad before anything is decided."""
     source: SourceInfo
     transcript: Transcript
     visual: VisualAnalysis | None
-    brief: Brief
-    plan: PlanResult
-    clips: list[RenderResult]
+    look: Look
+    lines: list[Line]
     content_crop: ContentCrop | None
+    seconds: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def seen(self) -> str:
+        return self.visual.for_prompt() if self.visual else ""
+
+
+def _read(
+    video: Path,
+    openai_key: str,
+    tl_key: str,
+    opts: Options,
+    spend: Spend,
+    notes: list[str],
+    progress: Progress,
+) -> Footage:
+    """Watch it, listen to it and measure it, all at the same time.
+
+    One after another this was most of what a customer waited for, and none of
+    the three needs the others. Only TwelveLabs may fail: it adds notes on the
+    footage, and the frames are looked at either way.
+    """
+    progress("probing", "")
+    source = probe(video)
+    fingerprint = file_fingerprint(video)
+    seconds: dict[str, float] = {}
+
+    def timed(name: str, work: Callable):
+        def go():
+            began = time.perf_counter()
+            try:
+                return work()
+            finally:
+                seconds[name] = round(time.perf_counter() - began, 2)
+        return go
+
+    def watch() -> VisualAnalysis | None:
+        if not opts.visual or not tl_key:
+            return None
+        try:
+            return analyze(source, tl_key, force=opts.force_visual)
+        except (ApiError, RuntimeError, OSError, TimeoutError) as e:
+            log.warning("TwelveLabs was skipped: %s", e)
+            notes.append("The written notes on the footage were not available, so it was read from the frames alone.")
+            return None
+
+    progress("analyzing", "")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        watching = pool.submit(timed("watching", watch))
+        measuring = pool.submit(timed("measuring", lambda: look(source, fingerprint)))
+        cropping = pool.submit(timed("bars", lambda: detect_content_crop(source)))
+        listening = pool.submit(
+            timed("listening", lambda: transcribe(source, openai_key, force=opts.force_transcript))
+        )
+        visual = watching.result()
+        progress("transcribing", "")
+        transcript = listening.result()
+        seen = measuring.result()
+        crop = cropping.result()
+
+    progress("understanding", "")
+    lines = read_lines(transcript, seen, source.duration, fingerprint, openai_key, spend)
+    return Footage(
+        source=source,
+        transcript=transcript,
+        visual=visual,
+        look=seen,
+        lines=lines,
+        content_crop=crop if crop and crop.is_significant(source) else None,
+        seconds=seconds,
+    )
+
+
+def _fit(footage: Footage, asked: str, reframe: str) -> str:
+    """Fill the frame when that loses nothing; otherwise whatever was decided."""
+    if asked != "auto":
+        return asked
+    crop = footage.content_crop
+    width = crop.width if crop else footage.source.width
+    height = crop.height if crop else footage.source.height
+    if height and abs(width / height - TARGET_W / TARGET_H) < 0.03:
+        return "crop"
+    return reframe if reframe in ("crop", "blur") else "blur"
+
+
+def _render(
+    footage: Footage, variation: Variation, out_dir: Path, *,
+    fit: str, opts: Options, text_band: TextBand | None, suffix: str = "",
+) -> RenderResult:
+    """Render one clip and look at what came out. A bad one is made again once;
+    a second bad one is a fault of ours, not of the ad, and fails the job."""
+    wrong: list[str] = []
+    for _ in range(2):
+        clip = render_variation(
+            variation, footage.source, out_dir,
+            fit=fit,
+            watermark=opts.watermark,
+            content_crop=footage.content_crop,
+            avoid_text=text_band,
+            suffix=suffix,
+        )
+        wrong = faults(clip.output, clip.duration, variation, footage.source)
+        if not wrong:
+            return clip
+        log.warning("clip %s came out wrong: %s", variation.id, "; ".join(wrong))
+    raise RuntimeError(f"Clip {variation.id} came out wrong twice: {'; '.join(wrong)}")
+
+
+def _describe(clip: Clip, reframe: str) -> dict:
+    """What is recorded about a clip. `picks` is what a re-cut starts from."""
+    return {
+        "strategy": clip.purpose,
+        "title": clip.title,
+        "logline": clip.logline,
+        "reframe": reframe,
+        "blocks": [
+            {"lines": [b.first, b.last], "why": b.why, "text": clip.said(b)}
+            for b in clip.blocks
+        ],
+        "picks": [{"start": round(s.start, 2), "end": round(s.end, 2)} for s in clip.segments],
+        "joins": clip.joins,
+        "review": clip.review,
+        "cuts": max(0, len(clip.segments) - 1),
+    }
+
+
+_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def _key_for(index: int, clip: Clip) -> str:
+    return f"{index + 1}-{_SLUG.sub('-', clip.purpose.lower()).strip('-')}"
+
+
+@dataclass
+class Result:
+    footage: Footage
+    direction: Direction
+    variations: list[Variation]
+    described: list[dict]
+    clips: list[RenderResult]
+    spend: Spend
     text_band: TextBand | None
     wall_s: float
     warnings: list[str] = field(default_factory=list)
     stage_seconds: dict[str, float] = field(default_factory=dict)
 
     @property
+    def source(self) -> SourceInfo:
+        return self.footage.source
+
+    @property
     def ai_cost_usd(self) -> float:
-        return (
-            self.transcript.cost_usd
-            + self.brief.cost_usd
-            + self.plan.cost_usd
-            + (self.visual.cost_usd if self.visual else 0.0)
-        )
+        f = self.footage
+        return f.transcript.cost_usd + self.spend.usd + (f.visual.cost_usd if f.visual else 0.0)
 
     def report(self) -> dict:
-        """JSON-serialisable summary. This is what the API returns and what
-        report.json contains."""
+        """JSON-serialisable summary. This is what the API stores with a job and
+        what report.json contains."""
+        f, d = self.footage, self.direction
+        review = sum(c["usd"] for c in self.spend.calls if c["name"] == "review")
         return {
-            "source": self.source.path.name,
-            "duration_s": round(self.source.duration, 2),
-            "resolution": f"{self.source.width}x{self.source.height}",
+            "source": f.source.path.name,
+            "duration_s": round(f.source.duration, 2),
+            "resolution": f"{f.source.width}x{f.source.height}",
             "wall_clock_s": round(self.wall_s, 1),
             "stage_seconds": self.stage_seconds,
-            "source_text_band": (
-                {
-                    "top": round(self.text_band.top, 3),
-                    "bottom": round(self.text_band.bottom, 3),
-                    "where": self.text_band.describe(),
-                }
-                if self.text_band
-                else None
-            ),
+            "read_seconds": f.seconds,
             "cost": {
-                "twelvelabs_usd": round(self.visual.cost_usd, 5) if self.visual else 0.0,
-                "whisper_usd": round(self.transcript.cost_usd, 5),
-                "brief_usd": round(self.brief.cost_usd, 5),
-                "plan_usd": round(self.plan.cost_usd, 5),
+                "twelvelabs_usd": round(f.visual.cost_usd, 5) if f.visual else 0.0,
+                "whisper_usd": round(f.transcript.cost_usd, 5),
+                # The admin pages know these two by these names.
+                "brief_usd": round(self.spend.usd - review, 5),
+                "plan_usd": round(review, 5),
                 "ai_total_usd": round(self.ai_cost_usd, 5),
+                "calls": self.spend.calls,
                 "cached": {
-                    "twelvelabs": bool(self.visual and self.visual.cached),
-                    "whisper": self.transcript.cached,
-                    "brief": self.brief.cached,
-                    "plan": self.plan.cached,
+                    "twelvelabs": bool(f.visual and f.visual.cached),
+                    "whisper": f.transcript.cached,
                 },
             },
-            "mode": self.brief.mode,
-            "speech_seconds": round(self.transcript.speech_seconds, 1),
-            "scene_cuts": len(self.brief.scene_cuts),
-            "brief": self.plan.reasoning.get("brief", {}),
+            "mode": f.transcript.mode,
+            "speech_seconds": round(f.transcript.speech_seconds, 1),
+            "scene_cuts": len(f.look.cuts),
+            "brief": {
+                "product": d.product, "audience": d.audience, "format": d.format, "arc": d.arc,
+            },
+            "ideas": d.ideas,
+            "lines": [
+                {"n": x.n, "start": x.cut_in, "end": x.cut_out, "text": x.text} for x in f.lines
+            ],
             "variations": [
                 {
                     **why,
@@ -176,11 +329,22 @@ class Result:
                     "size_mb": round(clip.size_mb, 2),
                     "render_s": round(clip.seconds_taken, 1),
                 }
-                for why, clip in zip(self.plan.reasoning["variations"], self.clips)
+                for why, clip in zip(self.described, self.clips)
             ],
-            "overlap": self.plan.reasoning.get("overlap", []),
+            "overlap": [
+                {"a": a.strategy, "b": b.strategy, "overlap": round(overlap(a.segments, b.segments), 2)}
+                for i, a in enumerate(self.variations) for b in self.variations[i + 1:]
+            ],
             "warnings": self.warnings,
         }
+
+
+def _keys() -> tuple[str, str]:
+    env = load_env()
+    openai_key = env.get("OPENAI_API_KEY", "")
+    if not openai_key:
+        raise RuntimeError("OPENAI_API_KEY is not set in .env.local")
+    return openai_key, env.get("TWELVELABS_API_KEY", "")
 
 
 @dataclass
@@ -194,102 +358,58 @@ class RefineOutcome:
 def refine(
     video: Path,
     out_dir: Path,
-    angle: str,
+    current: dict,
+    others: list[dict],
     *,
+    slot: int = 0,
     intent: str = "",
     note: str = "",
     version: int = 2,
     opts: Options | None = None,
     on_progress: Progress | None = None,
 ) -> RefineOutcome:
-    """Re-cut one variation to a customer instruction.
+    """Re-cut one clip to a customer instruction.
 
-    Everything describing the *ad* is reused from cache -- the visual analysis,
-    the transcript, the brief, the other two storylines. Only the one storyline
-    is re-planned and the one clip re-rendered, which is why this costs about a
-    fiftieth of a fresh upload and finishes in seconds rather than a minute.
+    `current` and `others` are what the job recorded about its clips, and `slot`
+    is which one this is, so two clips with one name keep apart. Reading
+    the ad is answered from the cache while the server still has it, so this
+    usually costs one planning call and one short render.
     """
     opts = opts or Options()
-    env = load_env()
-    openai_key = env.get("OPENAI_API_KEY", "")
-    if not openai_key:
-        raise RuntimeError("OPENAI_API_KEY is not set in .env.local")
+    openai_key, tl_key = _keys()
 
     def progress(stage: str, detail: str = "") -> None:
         if on_progress:
             on_progress(stage, detail)
 
     started = time.perf_counter()
-    source = probe(video)
-    crop = detect_content_crop(source)
-    content_crop = crop if crop and crop.is_significant(source) else None
-
-    visual = None
-    if opts.visual and env.get("TWELVELABS_API_KEY"):
-        try:
-            visual = analyze(source, env["TWELVELABS_API_KEY"])
-        except (ApiError, RuntimeError, TimeoutError):
-            visual = None
-
-    transcript = transcribe(source, openai_key)
-    scene_cuts: list[float] = []
-    if transcript.mode != "speech":
-        fp = file_fingerprint(source.path)
-        cached = cache_read(fp, "scenes")
-        scene_cuts = cached["cuts"] if cached else detect_scene_cuts(source)
-    brief = understand(
-        source, transcript, openai_key,
-        visual=visual.for_prompt() if visual else "",
-        scene_cuts=scene_cuts,
-    )
-
-    # The existing plan, from cache. Gives us what this cut chose last time and
-    # what the other two use, so the revision stays distinct from them.
-    plan = make_plan(source, transcript, brief, openai_key)
-    current: dict | None = None
-    others: list[dict] = []
-    for why in plan.reasoning["variations"]:
-        shaped = {
-            "title": why.get("title", ""),
-            "logline": why.get("logline", ""),
-            "reframe": why.get("reframe", "crop"),
-            "sequence": [
-                {"moment": m["id"], "why": m.get("why", "")} for m in why.get("moments", [])
-            ],
-        }
-        if why["strategy"] == angle:
-            current = shaped
-        else:
-            others.append({"angle": why["strategy"], "moments": why.get("used", [])})
-
-    if current is None:
-        raise RuntimeError(f"No existing cut for angle {angle!r} to refine.")
+    spend = Spend()
+    footage = _read(video, openai_key, tl_key, opts, spend, [], progress)
 
     progress("planning", "rewriting the cut")
-    result = refine_storyline(
-        source, transcript, brief, angle, current, openai_key,
-        intent=intent, note=note, others=others,
+    clip = recut(
+        footage.source, footage.lines, footage.look, footage.seen, footage.transcript.language,
+        current, others, openai_key, spend, intent=intent, note=note,
     )
-
-    avoid_text = detect_text_band(source) if opts.captions else None
-    if not opts.captions:
-        result.variation.captions = []
+    # It stays the clip the customer knows by this name, whatever changed in it.
+    clip.purpose = current.get("strategy") or clip.purpose
+    variation = to_variation(clip, _key_for(slot, clip), footage.transcript, opts.captions)
+    wrong = validate(EDL(source=str(video), variations=[variation]), footage.source.duration)
+    if wrong:
+        raise RuntimeError("The re-cut cannot be rendered: " + "; ".join(wrong))
 
     progress("rendering", "1 of 1")
-    fit = result.reasoning["reframe"] if opts.fit == "auto" else opts.fit
-    clip = render_variation(
-        result.variation, source, out_dir,
-        fit=fit,
-        watermark=opts.watermark,
-        content_crop=content_crop,
+    fit = _fit(footage, opts.fit, current.get("reframe", "blur"))
+    done = _render(
+        footage, variation, out_dir, fit=fit, opts=opts,
+        text_band=detect_text_band(footage.source) if opts.captions else None,
         suffix=f"v{version}",
-        avoid_text=avoid_text,
     )
     progress("ready")
     return RefineOutcome(
-        clip=clip,
-        reasoning=result.reasoning,
-        cost_usd=result.cost_usd,
+        clip=done,
+        reasoning=_describe(clip, fit),
+        cost_usd=spend.usd + footage.transcript.cost_usd + (footage.visual.cost_usd if footage.visual else 0.0),
         seconds_taken=time.perf_counter() - started,
     )
 
@@ -303,12 +423,7 @@ def run(
     on_clip: OnClip | None = None,
 ) -> Result:
     opts = opts or Options()
-    env = load_env()
-    openai_key = env.get("OPENAI_API_KEY", "")
-    if not openai_key:
-        raise RuntimeError("OPENAI_API_KEY is not set in .env.local")
-    tl_key = env.get("TWELVELABS_API_KEY", "")
-
+    openai_key, tl_key = _keys()
     clock = StageClock()
 
     def progress(stage: str, detail: str = "") -> None:
@@ -318,161 +433,80 @@ def run(
 
     started = time.perf_counter()
     notes: list[str] = []
-
-    # ---------------------------------------------------------------- probe
-    progress("probing")
-    source = probe(video)
-    crop = detect_content_crop(source)
-    content_crop = crop if crop and crop.is_significant(source) else None
-    if source.width < 1080:
-        notes.append(f"Source is {source.width}px wide; output is upscaled to 1080.")
-
-    # -------------------------------------------------------------- visual
-    visual: VisualAnalysis | None = None
-    visual_error = ""
-    if opts.visual and tl_key:
-        progress("analyzing", "TwelveLabs")
-        try:
-            visual = analyze(source, tl_key, force=opts.force_visual)
-        except (ApiError, RuntimeError, TimeoutError) as e:
-            # Survivable on a dialogue ad; fatal on a silent one. Keep the
-            # reason so the failure message can say what actually happened.
-            visual_error = str(e)
-            notes.append(f"Visual analysis skipped: {e}")
-            visual = None
-    elif not tl_key:
-        visual_error = "no TWELVELABS_API_KEY configured"
-    else:
-        visual_error = "visual analysis was turned off for this job"
-
-    # ----------------------------------------------------------- transcribe
-    progress("transcribing", "Whisper")
-    transcript = transcribe(source, openai_key, force=opts.force_transcript)
-
-    # Which path? Dialogue throughout: cut on words. Otherwise: cut on the
-    # picture, which needs the visual analysis to have run.
-    scene_cuts: list[float] = []
-    if transcript.mode != "speech":
-        if visual is None:
-            raise RuntimeError(
-                "This ad has no dialogue to cut on"
-                + (" and no audio track" if not source.has_audio else "")
-                + f", so it needs visual analysis -- which failed: {visual_error}. "
-                "Upload an ad with a voiceover, or try again."
-            )
-        notes.append(
-            "No dialogue found; cut from the picture on scene changes."
-            if transcript.mode == "none"
-            else "Little dialogue; cut from the picture, spoken lines kept for captions."
-        )
-        progress("analyzing", "finding scene changes")
-        fp = file_fingerprint(source.path)
-        cached = cache_read(fp, "scenes")
-        scene_cuts = cached["cuts"] if cached else detect_scene_cuts(source)
-        if not cached:
-            cache_write(fp, "scenes", {"cuts": scene_cuts})
-
-    # ----------------------------------------------------------- understand
-    progress("understanding", "building the brief")
-    brief = understand(
-        source,
-        transcript,
-        openai_key,
-        visual=visual.for_prompt() if visual else "",
-        scene_cuts=scene_cuts,
-        force=opts.force_brief,
-    )
+    spend = Spend()
+    footage = _read(video, openai_key, tl_key, opts, spend, notes, progress)
+    source = footage.source
 
     # ----------------------------------------------------------------- plan
-    progress("planning", "composing storylines")
-    plan = make_plan(source, transcript, brief, openai_key, force=opts.force_plan)
+    progress("planning", "")
+    direction = direct(
+        source, footage.lines, footage.look, footage.seen, footage.transcript.language, openai_key, spend,
+    )
+    if direction.note:
+        notes.insert(0, direction.note)
 
-    hard = validate(plan.edl, source.duration, include_duration=False)
-    if hard:
-        raise RuntimeError("Plan is unrenderable: " + "; ".join(hard))
-    notes.extend(warnings(plan.edl))
+    fit = _fit(footage, opts.fit, direction.reframe)
+    variations = [
+        to_variation(c, _key_for(i, c), footage.transcript, opts.captions)
+        for i, c in enumerate(direction.clips)
+    ]
+    described = [_describe(c, fit) for c in direction.clips]
+    # The planner cannot produce two clips that are the same, or one that will
+    # not render. This is here so that stays true whoever changes it next.
+    wrong = validate(EDL(source=str(source.path), variations=variations), source.duration)
+    if wrong:
+        raise RuntimeError("The plan cannot be delivered: " + "; ".join(wrong))
 
-    # Distinctness, judged after every rule and fallback has run. Some ads
-    # simply do not contain three different stories -- a 43s clip with five
-    # usable moments cannot be cut three ways without reuse. Say so, rather
-    # than hand the user three clips that look alike and let them find out.
-    similar = [o for o in plan.reasoning.get("overlap", []) if o["overlap"] > 0.5]
-    if similar:
-        pairs = "; ".join(f"{o['a']} and {o['b']} share {o['overlap']:.0%}" for o in similar)
-        notes.append(
-            f"Limited distinct material in this ad: {pairs}. The variations will "
-            f"feel related. A longer source with more distinct sections gives "
-            f"better results."
-        )
-
-    text_band: TextBand | None = None
-    if opts.captions:
-        # Only worth the pass when we are about to draw over the picture. Most
-        # social ads arrive with their own captions baked in, and ours landing
-        # on top of theirs is the thing that looks broken.
-        text_band = detect_text_band(source)
-        if text_band:
-            notes.append(
-                f"This ad already has text at {text_band.describe()}; "
-                "captions were placed clear of it."
-            )
-    else:
-        for v in plan.edl.variations:
-            v.captions = []
+    # Only worth the pass when we are about to draw over the picture. Most ads
+    # arrive with their own captions in it, and ours landing on top of theirs
+    # is the thing that looks broken.
+    text_band = detect_text_band(source) if opts.captions else None
 
     if on_plan:
-        on_plan(plan.reasoning["variations"], brief)
+        on_plan(described, direction)
 
     # --------------------------------------------------------------- render
     #
-    # The cuts are independent, so they render together rather than one after
-    # another. Two things this has to keep straight:
+    # The clips are independent, so they render together. Two things this has
+    # to keep straight:
     #
-    #   * `on_clip` carries the slot index, and a cut that finishes second may
+    #   * `on_clip` carries the slot index, and a clip that finishes second may
     #     belong in slot three. Anything storing these has to place by index,
-    #     not append, or the dashboard labels a cut with another one's angle.
+    #     not append, or the dashboard labels a clip with another one's name.
     #   * `progress` is called from worker threads, so it reports how many are
-    #     done rather than which one is running; "2 of 3" was only meaningful
-    #     while they were sequential.
-    total = len(plan.edl.variations)
-    pairs = list(zip(plan.edl.variations, plan.reasoning["variations"]))
+    #     done rather than which one is running.
+    total = len(variations)
     results: list[RenderResult | None] = [None] * total
     finished = 0
     progress("rendering", f"0 of {total}")
 
-    def render_one(index: int) -> None:
-        v, why = pairs[index]
-        fit = why["reframe"] if opts.fit == "auto" else opts.fit
-        results[index] = render_variation(
-            v, source, out_dir,
-            fit=fit,
-            watermark=opts.watermark,
-            content_crop=content_crop,
-            avoid_text=text_band,
+    def render_one(index: int) -> RenderResult:
+        return _render(
+            footage, variations[index], out_dir, fit=fit, opts=opts, text_band=text_band,
         )
 
-    workers = min(_render_workers(), total) or 1
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    seen_pictures: dict[str, int] = {}
+    with ThreadPoolExecutor(max_workers=min(_render_workers(), total)) as pool:
         futures = {pool.submit(render_one, i): i for i in range(total)}
         for future in as_completed(futures):
             index = futures[future]
-            future.result()  # re-raise inside the pipeline, as a sequential loop would
+            clip = future.result()  # re-raise here, as a sequential loop would
+            same = seen_pictures.setdefault(picture_id(clip.output), index)
+            if same != index:
+                raise RuntimeError(f"Clips {same + 1} and {index + 1} came out identical.")
+            results[index] = clip
             finished += 1
             progress("rendering", f"{finished} of {total}")
-            clip = results[index]
-            if on_clip and clip is not None:
-                on_clip(index, clip, pairs[index][1])
-
-    clips: list[RenderResult] = [c for c in results if c is not None]
+            if on_clip:
+                on_clip(index, clip, described[index])
 
     result = Result(
-        source=source,
-        transcript=transcript,
-        visual=visual,
-        brief=brief,
-        plan=plan,
-        clips=clips,
-        content_crop=content_crop,
+        footage=footage,
+        direction=direction,
+        variations=variations,
+        described=described,
+        clips=[c for c in results if c is not None],
+        spend=spend,
         text_band=text_band,
         wall_s=time.perf_counter() - started,
         warnings=notes,

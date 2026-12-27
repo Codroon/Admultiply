@@ -163,7 +163,7 @@ class Web(unittest.TestCase):
     def test_an_upload_is_stored_and_lined_up(self):
         clip = Path(api.JOBS_DIR.parent) / "ad.mp4"
         subprocess.run(
-            [binary("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=90x160:d=2", str(clip)],
+            [binary("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=90x160:d=16", str(clip)],
             check=True,
         )
         status, body, headers = self.upload(
@@ -176,6 +176,20 @@ class Web(unittest.TestCase):
         self.assertEqual(self.store.updates[-1]["status"], "queued")
         self.assertTrue(self.store.updates[-1]["state"]["open"])
         self.assertEqual(self.store.failed, [])
+
+    def test_a_video_of_the_wrong_length_gives_the_token_back(self):
+        for seconds, words in ((9, "The minimum is 15 seconds"), (95, "The maximum is 90 seconds")):
+            with self.subTest(seconds=seconds):
+                self.store.failed.clear()
+                clip = Path(api.JOBS_DIR.parent) / "ad.mp4"
+                subprocess.run(
+                    [binary("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", f"color=red:s=90x160:r=5:d={seconds}", str(clip)],
+                    check=True,
+                )
+                status, body, _ = self.upload(form("ad.mp4", clip.read_bytes(), id="job_3"))
+                self.assertEqual(status, 422)
+                self.assertIn(words, json.loads(body)["detail"])
+                self.assertEqual(len(self.store.failed), 1)
 
     def test_a_file_that_is_no_video_gives_the_token_back(self):
         status, body, _ = self.upload(form("ad.mp4", b"not a video at all", id="job_2"))

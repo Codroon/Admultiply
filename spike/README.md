@@ -1,51 +1,81 @@
-# Pipeline spike, complete
+# The video pipeline
 
-De-risking the one genuinely unknown part of AdMultiply: **can we turn one
-60 to 120s ad into three vertical micro-ads a marketer would actually run?**
-
-**Answer: yes.** Validated on a real client ad. Auth, billing and queues are
-known problems; this wasn't, so it was built and tested first, standalone, no
-FastAPI, no Celery, no database.
+One finished video ad in, three short vertical ads out, or two when a third
+would repeat them. It started as a spike, which is where the folder got its
+name, and is what runs in production.
 
 ```
 video.mp4
-   ↓  ffprobe        duration, resolution, codec, audio
-   ↓  bar detection  strip baked-in letterbox/pillarbox
-   ↓  TwelveLabs     what is SEEN: framing, on-screen text, moments
-   ↓  Whisper-1      what is SAID: transcript + word timings
-   ↓  beat splitting our code: cut the script into clauses
-   ↓  GPT-4o Mini    UNDERSTAND: the brief, product, arc, moments, angles
-   ↓  GPT-4o Mini    STORYLINES: one cut per angle, composed from moments
-   ↓  FFmpeg         cut, bridge, reframe 9:16, fade, encode
+   ↓  ffprobe         length, size, sound
+   ↓  all at once     one FFmpeg pass   shot changes, loudness, a sheet of frames
+   ↓                  Whisper           every word and when it is said
+   ↓                  TwelveLabs        notes on the footage (it may fail)
+   ↓                  bar detection     black bars around the picture
+   ↓  lines.py        our code: the ad divided into numbered lines
+   ↓  director.py     THE DIRECTOR: 7 ideas, each a choice of lines
+   ↓  at once         THE REVIEWER: which ideas hold up as ads
+   ↓                  listen.py: does any cut clip a word
+   ↓  director.py     our code: the best set that are truly different
+   ↓  FFmpeg          cut, join, 9:16, encode
+   ↓  check.py        our code: look at every finished file
 3 clips + report.json
 ```
 
-The AI never touches the video file. It reads text and returns moment ids;
-FFmpeg does all the video work. That's why it costs about a cent and takes
-under a minute.
+**The model never gives a time.** It picks numbered lines and the order they
+play in. Where a line starts and ends is decided here, from the pauses in the
+sound and the changes of shot.
 
-**Ads with no dialogue take a different path.** After transcription the
-pipeline classifies the speech, `speech`, `sparse`, or `none`, by how much
-of the runtime has words in it. A voiceover ad cuts on word boundaries. A
-silent or music-only ad (a product montage, motion graphics, a before/after
-with a soundtrack) has nothing to cut on, so it cuts on **scene changes**
-instead: the moments come from what TwelveLabs *sees* rather than what
-Whisper *hears*, the brief recommends visual angles (Before → After, How it
-works, Feature spotlight), and any stretch the analysis left undescribed is
-sliced into shots at its scene cuts so the planner can still reach it. This
-is the case where visual analysis is load-bearing rather than a nice-to-have;
-without it, a silent ad fails with a clear message instead of a hallucinated
-transcript.
+## What a customer can count on
 
-Planning is two passes on purpose. The first reads the transcript and the
-visual analysis together and writes a brief a strategist would recognise:
-what's being sold, the narrative arc, the ad broken into **moments** (each
-rated as an opener, each noting what's on screen), and which three angles
-this particular ad can support. The second composes one storyline per angle
-from those moments, the way an editor thinks, rather than picking clauses
-off a list. Distinctness is enforced in code: openings must be different
-shots at least ~10s apart in the source, and cuts may share at most one
-moment beyond that.
+| Length of the ad | Clips | Length of each |
+|---|---|---|
+| about 90 seconds | 3 | 20 to 25 seconds |
+| about a minute | 3 | 15 to 20 seconds |
+| about 45 seconds | 3 | 12 to 16 seconds |
+| about 30 seconds | 3, or 2 when a third would repeat | 8 to 13 seconds |
+| 15 to 24 seconds | 2 | 6.5 to 11.5 seconds |
+| under 15 seconds | none | refused before a token is used |
+
+The numbers are `LENGTHS`, `THREE_FROM` and `MIN_AD_SECONDS` in `assemble.py`.
+The site repeats three of them in `src/lib/clips.ts`, and a test fails when
+they stop agreeing. A clip may run up to 2.5 seconds over to finish a sentence.
+
+- **Never the same clip twice.** Clips open on different footage and share no
+  more than about a third, a closing line they all end on included.
+  `director.choose` picks the set and `edl.validate` checks it again at the
+  very end.
+- **Whole sentences.** A clip that starts or stops part way through a thought
+  is turned down by the reviewer. One whose cut clips a word is caught by
+  listening to it.
+- **Two clips or nothing.** With fewer than two good ones the job fails with a
+  reason, and the token goes back. With two, `note` says why there is no third.
+- **Every file is looked at before it is handed over**: its length, its size,
+  whether it opens on black, whether it has sound. A bad one is made again once.
+
+## Why it works this way
+
+The first version divided the ad at punctuation. In December 2026 a customer
+uploaded a 30 second ad whose transcript came back without a single comma or
+full stop, so the whole ad was one piece, and the customer was given all of it
+three times. What came of that:
+
+- **Punctuation is one hint of three.** `lines.py` also divides at pauses and at
+  shot changes, and no line may run past `MAX_LINE`. When the marks are missing
+  a small model puts them in, and only its marks are used, never its words.
+- **Whisper's times are not cut points.** It counts the pause before a word as
+  part of the word, up to half a second early. The cut goes in the quiet part of
+  the pause, found from the loudness.
+- **Difference is arithmetic.** A model asked for three different clips will
+  say it made them. So it writes more ideas than are needed and the code
+  chooses.
+- **The reviewer does not see the director's reasons.** It gets what a viewer
+  gets. It judges the cutting only: the words are the client's own.
+- **An ad where nobody speaks** is divided at its shots. The reviewer's
+  "still stirring when it ends" is then a reason to prefer another clip and not
+  to turn one away, because a shot always ends in the middle of something.
+- **TwelveLabs is a help and not a need.** The director sees a frame for every
+  second. The notes add what movement shows and a still does not. If it is down,
+  jobs carry on.
 
 ## Setup
 
@@ -71,11 +101,19 @@ python spike/run_pipeline.py <video>                  # full pipeline
 python spike/run_pipeline.py <video> --watermark      # free-tier preview
 python spike/run_pipeline.py <video> --captions on    # burn our captions
 python spike/run_pipeline.py <video> --visual off     # skip TwelveLabs
-python spike/run_pipeline.py <video> --replan         # new storylines, cached brief
-python spike/run_pipeline.py <video> --rebrief        # new brief + storylines
+python spike/run_pipeline.py <video> --retranscribe   # listen again, not from the cache
+python spike/run_pipeline.py <video> --reanalyze      # ask TwelveLabs again
 ```
 
-Output and `report.json` land in `spike/output/`.
+Output and `report.json` land in `spike/output/`. It prints the lines, every
+idea and what became of it, how much the clips share, and what each question
+cost. Each run asks the director afresh; reading the ad comes from the cache.
+
+Tests, none of which use the network or cost anything:
+
+```bash
+cd spike && python -m unittest discover --pattern "test_*.py"
+```
 
 ## Running with the dashboard
 
@@ -156,8 +194,8 @@ differs between a laptop and a server is an environment variable.
 | `R2_ACCOUNT_ID` | yes | the Cloudflare account the bucket is in |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | yes | an R2 API token with read and write on the bucket |
 | `R2_BUCKET` | no | default `admultiply-media` |
-| `OPENAI_API_KEY` | yes | planning and transcription |
-| `TWELVELABS_API_KEY` | yes | visual understanding |
+| `OPENAI_API_KEY` | yes | listening, directing and reviewing |
+| `TWELVELABS_API_KEY` | yes | notes on the footage |
 | `ALLOWED_ORIGINS` | yes | comma separated origins the dashboard is served from. A `*` matches one label, so `https://admultiply-*-mujtaba-s-projects6.vercel.app` covers every Vercel preview build |
 | `DATA_DIR` | set by the image | working files and the analysis cache; mount the volume here |
 | `MAX_UPLOAD_MB` | no | largest source accepted, default 500 |
@@ -201,8 +239,8 @@ cut peaks at 263 MB, so a job is about 525 MB at its worst, and three jobs
 with two re-cuts and the API is about 2.2 GB. That needs a paid Railway plan.
 On a service with 1 GB, set `MAX_CONCURRENT_JOBS=1` and `REFINE_CONCURRENCY=1`.
 
-A job is about two minutes, most of it waiting on the analysis. Three at once
-is roughly ninety an hour. Anything beyond that waits, and the dashboard tells
+A job is about a minute, most of it waiting on the models. Three at once is
+well over ninety an hour. Anything beyond that waits, and the dashboard tells
 the customer how many are ahead of them.
 
 Railway settings. All of them are set on the service itself, in its Settings
@@ -236,114 +274,51 @@ Two things the image depends on and would be easy to break:
 
 | File | Role |
 |---|---|
-| `edl.py` | **The contract**, what planning must produce, and its validation |
+| `edl.py` | **The contract** between deciding and rendering, and the last check on it |
 | `pipeline.py` | `run()`, the whole pipeline as a function with progress callbacks |
 | `api.py` | The HTTP API the dashboard talks to: logins, plans, the waiting line |
 | `store.py` | Accounts, tokens and jobs in Supabase, and an in memory stand in for a laptop |
 | `storage.py` | Videos in Cloudflare R2, and a folder stand in for a laptop |
 | `run_pipeline.py` | CLI wrapper over `run()` |
-| `understand.py` | Planning pass 1, the brief: moments, angles, **the strategist prompt** |
-| `plan.py` | Planning pass 2, storylines from moments, guardrails, **the editor prompt** |
-| `analyze.py` | TwelveLabs visual analysis |
-| `transcribe.py` | Whisper + beat reconstruction |
-| `ffmpeg_tools.py` | Binary discovery, probing, letterbox detection |
-| `render.py` | Filter graph, ASS captions, fades, encode |
+| `look.py` | One pass over the ad: shot changes, loudness, the sheet of frames |
+| `transcribe.py` | Whisper: the words and their times |
+| `analyze.py` | TwelveLabs: notes on the footage |
+| `lines.py` | Divides the ad into the numbered lines clips are built from |
+| `director.py` | Ideas, review, choosing and re-cuts. **All the prompts are here** |
+| `assemble.py` | An idea turned into exact cuts, and how alike two clips are |
+| `listen.py` | Plays the edges of a cut to Whisper and moves one that clips a word |
+| `check.py` | Looks at a finished file before a customer does |
+| `ai.py` | Asks OpenAI, with a second model when the first does not answer |
+| `ffmpeg_tools.py` | Finding FFmpeg, probing, black bars |
+| `render.py` | Joins, 9:16, captions, encode |
 | `net.py` | Dependency-free HTTP with retries |
 | `monitor.py` | Watches health, failures and the line; emails alerts through Resend |
-| `test_monitor.py` | Tests for `monitor.py`, no network needed |
+| `test_*.py` | Tests, no network needed |
 | `config.py` | Env loading and the fingerprint cache |
 
-## Measured results
+## Measured
 
-On a 55s client ad (collagen supplement, talking head, already 9:16):
+December 2026, on a laptop, with nothing cached from OpenAI:
 
-| Stage | Cost | Time |
-|---|---:|---:|
-| TwelveLabs analysis | $0.0650 | 76s |
-| Whisper transcription | $0.0055 | 6s |
-| GPT-4o Mini planning (×3) | $0.0006 | 6s |
-| FFmpeg render (×3) | ~$0.0030 | 40s |
-| **Total** | **~$0.074** | **~2 min** |
+| Ad | Clips | Models | Time |
+|---|---|---:|---:|
+| 30 s, talking, no punctuation in the transcript | 3 | $0.04 | 40 s |
+| 61 s, nobody speaks | 3 | $0.04 | 48 s |
+| 17 s, nobody speaks | 2 | $0.03 | 30 s |
+| 90 s, talking | 3 | $0.09 | 80 s |
 
-Extrapolated to a 90s video: **~$0.12 against the $0.15 modelled.** TwelveLabs
-is 88% of it, exactly as the cost model predicted. Every plan margin holds.
+TwelveLabs comes on top, at $0.0712 a minute of video. `report.json`, and the
+job's row in the database, carry the cost and the seconds of every single call.
 
-Output: 1080×1920, 30fps, yuv420p, AAC 128k, `+faststart`.
+## Good to know
 
-## The bar, and whether we met it
-
-Agreed before looking at any output, so we couldn't rationalise a bad result:
-
-- ✅ **At least 1 of 3 runnable without editing**, client confirmed
-- ✅ No mid-word cuts, no cropped faces, captions in sync
-- ✅ Under ~3 minutes per video
-- ✅ Under ~$0.20 measured
-
-## What we learned that changes the plan
-
-**1. Real creative is full of baked-in bars.** One test source was a 9:16 video
-exported inside a 1280×720 landscape box. Reframing without stripping the bars
-nests a tiny picture in black inside a blurred backdrop. `detect_content_crop()`
-handles it, unioned across five sample points so it never eats real content, 
-and it correctly refuses on sources that composite name cards or logos onto the
-bars, because those are real pixels.
-
-**2. Crop vs blur cannot be one global setting.** Talking heads want crop;
-screen recordings and text-heavy ads are destroyed by it. TwelveLabs makes this
-call per video now, which is most of what justifies its cost.
-
-**3. Most ad creative already carries burned-in captions.** Ours stacked a
-near-duplicate underneath and looked amateurish. TwelveLabs detects it, so
-`--captions auto` decides per video.
-
-**4. Cutting on word boundaries is not enough.** It stops you slicing a word in
-half but not a sentence. The first clips felt torn because a cut at 6.3s to 14.2s
-started mid-sentence and ended mid-sentence. Fixed by removing the model's
-ability to emit timestamps at all, it picks numbered beats instead.
-
-**5. Sentences alone are too coarse.** Real ad copy runs 9 to 13s sentences, so
-"pick two" can only produce 20 to 25s, and the punchy 4s hook buried in a
-sentence's final clause is unreachable. Splitting on clauses gave 13 choices
-instead of 6, and the model immediately found the hook.
-
-**6. Three things make a clip feel finished** rather than extracted: padding
-into the silence either side, short audio fades at every splice, and a fade in
-and out. The audio fades matter most, the ear hears a hard join before the eye
-sees one.
-
-## Two model-wrangling findings
-
-Both cost a round of debugging and both will recur in production.
-
-**Strict JSON schema cannot enforce array length.** There is no `minItems`.
-Asked for "an array of exactly three variations", gpt-4o-mini reliably returned
-one, and repair rounds saying so did not fix it. Naming three required fields
-makes the correct shape the only representable shape.
-
-**A small model cannot hold a global constraint across simultaneous outputs.**
-Asked for three variations that must not overlap, it kept opening two on the
-strongest beat, even when the error named the offender. Generating one per
-call, each told which openings are taken, removes the need to hold the
-constraint. Same cost, succeeds first try.
-
-## The open question for production
-
-TwelveLabs is 88% of per-video cost. On this talking-head ad it barely changed
-which beats were picked, its value was the framing decision and detecting
-on-screen text.
-
-That points at running it **selectively** rather than universally: landscape
-sources, where the framing call matters, and sources with sparse speech, where
-there is nothing to cut on. If half of uploads can skip it, average cost drops
-from ~$0.12 to ~$0.07 per video and every margin improves.
-
-Worth measuring on a montage-style ad with little dialogue before deciding.
-
-## Carrying this into the backend
-
-- `edl.py` is the contract the Celery render task consumes unchanged.
-- The fingerprint cache becomes the `analyse-once-reuse` rule the cost model
-  depends on, TwelveLabs re-bills full video minutes on every call.
-- Every API response carries usage; those become the `api_usage` rows the admin
-  panel needs (see `docs/backend-architecture.md` §6). If they aren't written at
-  pipeline time, cost-per-video is unrecoverable.
+- **Real ads are full of baked in bars.** A tall video exported inside a wide
+  box, reframed as it is, ends up as a tiny picture inside a blurred one.
+  `detect_content_crop()` finds the bars from five points in the ad, and leaves
+  them alone when a logo or a name card sits on them.
+- **Filling a tall screen is decided per ad.** A talking head can be cropped. A
+  screen recording cannot, and gets a blurred backdrop.
+- **Most ads already have captions in the picture.** Ours are off unless the
+  customer asks, and go clear of the ad's own.
+- **A re-cut costs a few cents**, because everything known about the ad is in
+  the cache for as long as the server has it.

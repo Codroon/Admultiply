@@ -9,6 +9,7 @@ again. Resolve once, cache, fail loudly with a fixable message.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -48,6 +49,20 @@ def binary(name: str) -> str:
         "then restart your terminal (or it will still be picked up from the "
         "winget Links directory automatically)."
     )
+
+
+def ffmpeg_threads() -> int | None:
+    """How many threads FFmpeg may use, from FFMPEG_THREADS. None means auto.
+
+    Auto sizes x264's thread pool from the CPUs it can see, and every encoding
+    thread holds frames in memory. On a 12 thread laptop one 1080x1920 render
+    peaked at 913 MB. In a container FFmpeg typically sees the host's CPUs, not
+    the slice the service is allowed, so it would size itself the same way and
+    could blow straight through a 1 GB memory limit mid render. The Docker image
+    sets this; a laptop leaves it unset and keeps full speed.
+    """
+    raw = os.environ.get("FFMPEG_THREADS", "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
 
 
 def run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -335,39 +350,3 @@ def detect_text_band(source: SourceInfo, rows: int = 36, fps: float = 2.0) -> Te
     while hi + 1 in hot:
         hi += 1
     return TextBand(top=lo / rows, bottom=(hi + 1) / rows, strength=means[peak])
-
-
-# --------------------------------------------------------------------------- #
-# Scene changes
-# --------------------------------------------------------------------------- #
-
-_PTS_RE = re.compile(r"pts_time:([0-9.]+)")
-
-
-def detect_scene_cuts(source: SourceInfo, threshold: float = 0.3) -> list[float]:
-    """Timestamps where the picture changes sharply.
-
-    The visual equivalent of a sentence boundary. On an ad with no dialogue
-    there are no words to cut on, so cuts land on scene changes instead:
-    cutting on one reads as an edit, cutting a second either side of one
-    reads as a mistake. `threshold` is ffmpeg's scene score, 0-1; 0.3 catches
-    hard cuts and most fast dissolves without firing on camera motion.
-    """
-    proc = subprocess.run(
-        [
-            binary("ffmpeg"),
-            "-hide_banner",
-            "-i", str(source.path),
-            "-vf", f"select='gt(scene,{threshold})',showinfo",
-            "-an",
-            "-f", "null",
-            "-",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    cuts = sorted({round(float(t), 2) for t in _PTS_RE.findall(proc.stderr or "")})
-    # A cut in the first or last third of a second is the file boundary, not an edit.
-    return [c for c in cuts if 0.3 < c < source.duration - 0.3]

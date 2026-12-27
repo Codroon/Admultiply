@@ -17,8 +17,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from edl import Caption, Variation, remap_captions
-from ffmpeg_tools import ContentCrop, SourceInfo, TextBand, binary, run
+from edl import Caption, Segment, Variation, offsets, remap_captions
+from ffmpeg_tools import ContentCrop, SourceInfo, TextBand, binary, ffmpeg_threads, run
 
 TARGET_W = 1080
 TARGET_H = 1920
@@ -26,24 +26,23 @@ TARGET_FPS = 30
 
 # Transition lengths, in seconds.
 #
-# Internal joins are a true CROSS-DISSOLVE on picture and an equal-power
-# crossfade on sound. The previous version hard-cut the video and only dipped
-# the audio down and back up, which left two problems the client felt
-# immediately: two shots of the same person in the same room swapping in one
-# frame reads as a glitch, and the audio dip is an audible stumble mid-sentence.
-# Overlapping the two removes both.
+# The picture dissolves at a join and the sound crossfades. Hard cutting the
+# picture between two shots of the same person in the same room reads as a
+# glitch, and dipping the sound down and up again is an audible stumble in the
+# middle of a sentence. Overlapping removes both.
 #
-# DISSOLVE is the one number to turn if the result is still jumpy (raise it) or
-# feels sluggish (lower it). 0.25s is about two frames short of noticeable as a
-# "transition" while being long enough to stop registering as a cut.
+# The two overlaps are not the same length. DISSOLVE is for the picture. The
+# sound may only overlap for as long as nobody is speaking on either side, so
+# each join brings its own length (Variation.joins), often a few hundredths of
+# a second. DISSOLVE is also the most a sound join may ever take.
 DISSOLVE = 0.25
+MIN_JOIN = 0.04
 
-# Top and tail. Asymmetric on purpose: the opening fade has to finish before the
-# first word lands, the closing one can breathe.
-EDGE_FADE_IN = 0.30
-EDGE_FADE_OUT = 0.40
-AUDIO_FADE_IN = 0.20
-AUDIO_FADE_OUT = 0.45
+# A clip starts at full picture. It used to fade up from black over 0.3s, and
+# in a feed the first third of a second is where a viewer decides to stay. The
+# sound still rises over a blink so it cannot start with a click.
+AUDIO_FADE_IN = 0.03
+EDGE_FADE_OUT = 0.25  # the picture; the sound has its own, Variation.settle
 
 # "crop" fills the frame and loses the sides; "blur" keeps the whole frame over
 # a blurred backdrop. Which one wins is an open question we settle on real
@@ -126,21 +125,6 @@ def _preset() -> str:
     which is what makes rendering the cuts in parallel affordable.
     """
     return os.environ.get("X264_PRESET", "").strip() or "veryfast"
-
-
-def _ffmpeg_threads() -> int | None:
-    """How many threads FFmpeg may use, from FFMPEG_THREADS. None means auto.
-
-    Auto sizes x264's thread pool from the CPUs it can see, and every encoding
-    thread holds frames in memory. On a 12 thread laptop one 1080x1920 render
-    peaked at 913 MB. In a container FFmpeg typically sees the host's CPUs, not
-    the slice the service is allowed, so it would size itself the same way and
-    could blow straight through a 1 GB memory limit mid render. The Docker image
-    sets this; a laptop leaves it unset and keeps full speed.
-    """
-    raw = os.environ.get("FFMPEG_THREADS", "").strip()
-    return int(raw) if raw.isdigit() and int(raw) > 0 else None
-
 
 
 def _stage_fonts(out_dir: Path) -> None:
@@ -290,32 +274,39 @@ def _reframe_chain(fit: str, src: str = "[vcat]") -> tuple[str, str]:
     )
 
 
-def _clip_durations(variation: Variation, source: SourceInfo) -> list[float]:
-    """Each segment's length, clamped to the source."""
+def _clamped(variation: Variation, source: SourceInfo) -> list[Segment]:
+    """The segments in playing order, kept inside the source."""
     out = []
-    for seg in sorted(variation.segments, key=lambda s: s.start):
-        start = max(0.0, seg.start)
-        end = min(source.duration, seg.end)
-        out.append(max(0.05, end - start))
+    for s in variation.segments:
+        start = max(0.0, s.start)
+        end = max(start + 0.05, min(source.duration, s.end))
+        out.append(Segment(
+            start, end,
+            min(s.lead, start),
+            min(s.tail, max(0.0, source.duration - end)),
+        ))
+    if out:
+        # There is nothing before the first or after the last to dissolve with.
+        # A negative one is kept, see `hold` below.
+        out[0].lead = min(0.0, out[0].lead)
+        out[-1].tail = min(0.0, out[-1].tail)
     return out
 
 
-def dissolve_for(durations: list[float]) -> float:
-    """How long each join may overlap.
-
-    Capped at a third of the shortest segment so a dissolve can never eat a
-    whole shot. With real segments running 5-20s this never binds; it only
-    matters when the length backstop has produced something brief.
-    """
-    if len(durations) < 2:
-        return 0.0
-    return min(DISSOLVE, min(durations) / 3)
+def _joins(variation: Variation, durations: list[float]) -> list[float]:
+    """How long the sound overlaps at each join, never a whole shot's worth."""
+    n = max(0, len(durations) - 1)
+    wanted = variation.joins if len(variation.joins) == n else [DISSOLVE] * n
+    return [
+        min(max(MIN_JOIN, j), DISSOLVE, durations[i] / 3, durations[i + 1] / 3)
+        for i, j in enumerate(wanted)
+    ]
 
 
 def rendered_duration(variation: Variation, source: SourceInfo) -> float:
-    """Final length. Each dissolve overlaps two shots, so the clip shortens."""
-    durations = _clip_durations(variation, source)
-    return sum(durations) - dissolve_for(durations) * (len(durations) - 1)
+    """Final length. Each join overlaps two shots, so the clip shortens."""
+    durations = [s.duration for s in _clamped(variation, source)]
+    return sum(durations) - sum(_joins(variation, durations))
 
 
 def build_filtergraph(
@@ -327,133 +318,104 @@ def build_filtergraph(
     content_crop: ContentCrop | None = None,
     watermark_input: int | None = None,
 ) -> str:
-    segments = sorted(variation.segments, key=lambda s: s.start)
-    durations = _clip_durations(variation, source)
-    d = dissolve_for(durations)
+    segments = _clamped(variation, source)
+    durations = [s.duration for s in segments]
+    joins = _joins(variation, durations)
+    total = sum(durations) - sum(joins)
     n = len(segments)
     parts: list[str] = []
 
     for i, seg in enumerate(segments):
-        start = max(0.0, seg.start)
-        end = min(source.duration, seg.end)
         # xfade demands both inputs share a frame rate, pixel format and aspect,
         # so each shot is normalised before the join rather than after. Trimmed
         # streams can be variable-frame-rate, which xfade silently mishandles.
+        #
+        # When the ad changes shot just after the very first word, the picture
+        # starts at the new shot and holds its first frame until the sound
+        # catches up. A few held frames cannot be seen; a flash of the wrong
+        # shot is the first thing anyone would see. The end works the same way.
+        hold = ""
+        if i == 0 and seg.lead < 0:
+            hold += f",tpad=start_duration={-seg.lead:.3f}:start_mode=clone"
+        if i == n - 1 and seg.tail < 0:
+            hold += f",tpad=stop_duration={-seg.tail:.3f}:stop_mode=clone"
         parts.append(
-            f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS,"
-            f"fps={TARGET_FPS},format=yuv420p,setsar=1[v{i}]"
+            f"[0:v]trim=start={seg.start - seg.lead:.3f}:end={seg.end + seg.tail:.3f},"
+            f"setpts=PTS-STARTPTS,fps={TARGET_FPS}{hold},format=yuv420p,setsar=1[v{i}]"
         )
         if source.has_audio:
+            # Padded to the length it should have: an ad's sound can end before
+            # its picture, and a short piece would pull every later one early.
             parts.append(
-                f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{i}]"
+                f"[0:a]atrim=start={seg.start:.3f}:end={seg.end:.3f},"
+                f"asetpts=PTS-STARTPTS,apad=whole_dur={seg.duration:.3f}[a{i}]"
             )
 
-    # Chain the dissolves. xfade's offset is measured from the start of its
-    # first input, so it walks forward with the running length, which itself
-    # shrinks by one dissolve at every join.
-    if n == 1:
-        parts.append("[v0]null[vcat]")
+    # Chain the joins. xfade's offset is measured from the start of its first
+    # input, so it walks forward with the running length, which itself shrinks
+    # by one overlap at every join. The picture runs past the sound by `tail`
+    # on one side and `lead` on the other, and overlaps by exactly that much
+    # more, so the two never drift apart.
+    running = durations[0] + (segments[0].tail if n > 1 else 0.0)
+    v_prev, a_prev = "[v0]", "[a0]"
+    for i in range(1, n):
+        over = max(1 / TARGET_FPS, joins[i - 1] + segments[i - 1].tail + segments[i].lead)
+        v_out, a_out = f"[vx{i}]", f"[ax{i}]"
+        parts.append(
+            f"{v_prev}[v{i}]xfade=transition=fade:duration={over:.3f}:"
+            f"offset={max(0.0, running - over):.3f}{v_out}"
+        )
+        v_prev = v_out
         if source.has_audio:
-            parts.append("[a0]anull[acat]")
-    else:
-        running = durations[0]
-        v_prev, a_prev = "[v0]", "[a0]"
-        for i in range(1, n):
-            v_out = "[vcat]" if i == n - 1 else f"[vx{i}]"
+            # Equal-power curves. A linear crossfade of two uncorrelated
+            # signals dips about 6dB at the midpoint, an audible stumble.
             parts.append(
-                f"{v_prev}[v{i}]xfade=transition=fade:duration={d:.3f}:"
-                f"offset={max(0.0, running - d):.3f}{v_out}"
+                f"{a_prev}[a{i}]acrossfade=d={joins[i - 1]:.3f}:c1=qsin:c2=qsin{a_out}"
             )
-            v_prev = v_out
-            if source.has_audio:
-                a_out = "[acat]" if i == n - 1 else f"[ax{i}]"
-                # Equal-power curves. A linear crossfade of two uncorrelated
-                # signals dips about 6dB at the midpoint, which is exactly the
-                # stumble we are removing.
-                parts.append(
-                    f"{a_prev}[a{i}]acrossfade=d={d:.3f}:c1=qsin:c2=qsin{a_out}"
-                )
-                a_prev = a_out
-            running += durations[i] - d
+            a_prev = a_out
+        running += durations[i] + segments[i].lead + segments[i].tail - over
+    last_v = v_prev
 
     # Strip baked-in letterbox/pillarbox bars before reframing, or we end up
     # scaling black and nesting one frame inside another.
-    src_label = "[vcat]"
     if content_crop is not None:
-        parts.append(f"[vcat]{content_crop.as_filter()}[vtrim]")
-        src_label = "[vtrim]"
+        parts.append(f"{last_v}{content_crop.as_filter()}[vtrim]")
+        last_v = "[vtrim]"
 
-    reframe, _ = _reframe_chain(fit, src_label)
+    reframe, _ = _reframe_chain(fit, last_v)
     parts.append(reframe)
+    last_v = "[vfit]"
 
     if ass_name:
         # Run with cwd set to the output directory so this is a bare filename;
         # Windows absolute paths need painful escaping inside a filter string.
         # The bundled fonts sit in `.fonts` there for the same reason.
-        parts.append(f"[vfit]subtitles={ass_name}:fontsdir=.fonts[vsub]")
+        parts.append(f"{last_v}subtitles={ass_name}:fontsdir=.fonts[vsub]")
         last_v = "[vsub]"
-    else:
-        last_v = "[vfit]"
 
     if watermark_input is not None:
         # A single still image. overlay repeats an input's last frame once it
-        # runs out, so the badge holds for the whole clip. It goes on before
-        # the top and tail fades so it fades in and out with the picture.
+        # runs out, so the badge holds for the whole clip.
         parts.append(f"[{watermark_input}:v]format=rgba[wmk]")
         parts.append(
             f"{last_v}[wmk]overlay=x=(W-w)/2:y={WATERMARK_TOP}:format=auto[vwm]"
         )
         last_v = "[vwm]"
 
-    # Top and tail. Slamming in at full brightness and volume and stopping dead
-    # is most of what separates "a clip someone extracted" from "an ad someone
-    # made". Cheap, and it does more for perceived quality than anything else
-    # in this filter graph.
-    total = sum(durations) - d * (n - 1)
+    # Stopping dead is most of what separates "a clip someone extracted" from
+    # "an ad someone made", so the end settles. The start does not fade.
     parts.append(
-        f"{last_v}fade=t=in:st=0:d={EDGE_FADE_IN:.3f},"
-        f"fade=t=out:st={max(0.0, total - EDGE_FADE_OUT):.3f}:d={EDGE_FADE_OUT:.3f}[vout]"
+        f"{last_v}fade=t=out:st={max(0.0, total - EDGE_FADE_OUT):.3f}:"
+        f"d={EDGE_FADE_OUT:.3f}[vout]"
     )
-
     if source.has_audio:
         parts.append(
-            f"[acat]afade=t=in:st=0:d={AUDIO_FADE_IN:.3f},"
-            f"afade=t=out:st={max(0.0, total - AUDIO_FADE_OUT):.3f}:"
-            f"d={AUDIO_FADE_OUT:.3f}[aout]"
+            f"{a_prev}afade=t=in:st=0:d={AUDIO_FADE_IN:.3f},"
+            f"afade=t=out:st={max(0.0, total - variation.settle):.3f}:"
+            f"d={variation.settle:.3f}[aout]"
         )
 
     return ";".join(parts)
-
-
-def _shift_for_dissolve(
-    captions: list[Caption], variation: Variation, source: SourceInfo
-) -> list[Caption]:
-    """Pull caption timings back to match the dissolved timeline.
-
-    `remap_captions` works in hard-concat time, where each shot follows the
-    last exactly. Dissolving overlaps them, so everything after the first join
-    happens one dissolve earlier -- two joins in, two dissolves earlier. Without
-    this the captions drift later and later through the clip.
-    """
-    durations = _clip_durations(variation, source)
-    d = dissolve_for(durations)
-    if d <= 0 or len(durations) < 2 or not captions:
-        return captions
-
-    # Segment boundaries in hard-concat time, which is what the captions use.
-    bounds: list[float] = []
-    acc = 0.0
-    for dur in durations:
-        acc += dur
-        bounds.append(acc)
-
-    out: list[Caption] = []
-    for c in captions:
-        idx = next((i for i, b in enumerate(bounds) if c.start < b), len(bounds) - 1)
-        shift = d * idx
-        start = max(0.0, c.start - shift)
-        out.append(Caption(start, max(start + 0.05, c.end - shift), c.text))
-    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -482,7 +444,8 @@ def render_variation(
     out_path = out_dir / f"{stem}.mp4"
 
     total = rendered_duration(variation, source)
-    captions = _shift_for_dissolve(remap_captions(variation), variation, source)
+    durations = [s.duration for s in _clamped(variation, source)]
+    captions = remap_captions(variation, offsets(durations, _joins(variation, durations)))
 
     # The badge image when it is there; the old text line only if the asset
     # has gone missing, so a render never silently ships unwatermarked.
@@ -507,7 +470,7 @@ def render_variation(
         watermark_input=1 if badge else None,
     )
 
-    threads = _ffmpeg_threads()
+    threads = ffmpeg_threads()
     args = [binary("ffmpeg"), "-y"]
     if threads:
         args += ["-filter_complex_threads", str(threads)]
@@ -578,7 +541,7 @@ def make_preview(master: Path) -> Path:
             raise RuntimeError(f"Watermark image is missing: {image}")
 
     out = master.with_name(f"{master.stem}__preview.mp4")
-    threads = _ffmpeg_threads()
+    threads = ffmpeg_threads()
 
     args = [binary("ffmpeg"), "-y", "-v", "error"]
     if threads:
@@ -626,7 +589,7 @@ def make_open_copy(clip: Path, out: Path) -> Path:
     about four, where the default takes minutes, and at this size on a page
     the difference cannot be seen.
     """
-    threads = _ffmpeg_threads()
+    threads = ffmpeg_threads()
     run([
         binary("ffmpeg"), "-y", "-v", "error",
         "-i", str(clip.resolve()),
