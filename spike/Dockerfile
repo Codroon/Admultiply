@@ -26,8 +26,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # memory.
 #
 # Taking the subtitles out comes on top, in a program of its own that is there
-# only while it works. SUBTITLE_WORKERS and SUBTITLE_THREADS are how many
-# stretches of an ad it draws at once and with how many threads each.
+# only while it works, one ad at a time: 3.3 GB at its worst. SUBTITLE_WORKERS
+# and SUBTITLE_THREADS are how many stretches of an ad it draws at once and with
+# how many threads each.
 ENV FFMPEG_THREADS=2 \
     RENDER_WORKERS=2 \
     MAX_CONCURRENT_JOBS=3 \

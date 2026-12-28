@@ -284,6 +284,13 @@ about 3.5 GB. That needs a paid Railway plan. On a service with 1 GB, set
 `MAX_CONCURRENT_JOBS=1`, `RENDER_WORKERS=1` and `REFINE_CONCURRENCY=1`. With a 4K
 upload a cut peaks at about 660 MB.
 
+Taking subtitles out comes on top: a program of its own, one ad at a time however
+many jobs there are, that is gone when it is done and gives its memory back.
+With the image's 6 stretches at once it peaked at 3.3 GB for a 30 second ad in
+1080x1920. It steps aside for everything else, and is the first to be stopped if
+the memory runs out, which costs an ad its clean copy and nothing more. On a small
+service set `SUBTITLE_WORKERS=1`.
+
 The picture of every shot is its own input to FFmpeg, opened where that shot is.
 Keep it that way: with one input for all, a cut that opens on a late line held
 every earlier frame in memory, 3 GB of them.
@@ -356,6 +363,10 @@ December 2026, on a laptop, with nothing cached from OpenAI:
 | 61 s, nobody speaks | 3 | $0.04 | 48 s |
 | 17 s, nobody speaks | 2 | $0.03 | 30 s |
 | 90 s, talking | 3 | $0.09 | 80 s |
+
+An ad with subtitles in the picture takes longer. On the same laptop, with six
+cores, they were out of a 30 second ad in about 100 seconds and out of a 55 second
+one in 140, side by side with the planning. It costs no more than the processor.
 
 TwelveLabs comes on top, at $0.0712 a minute of video. `report.json`, and the
 job's row in the database, carry the cost and the seconds of every single call.
