@@ -13,8 +13,9 @@ Stages, in order:
     analyzing      TwelveLabs watches it while Whisper listens and FFmpeg
     transcribing   measures it, all at once
     understanding  the ad is divided into lines
-    planning       clips are written, reviewed and chosen
-    rendering      each clip is cut, then checked
+    planning       clips are written, reviewed and chosen, while the subtitles
+                   that are burnt into the ad are taken out of a copy of it
+    rendering      each clip is cut from that copy, then checked
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -48,6 +50,7 @@ from lines import Line, read_lines
 from look import Look, look
 from net import ApiError
 from render import TARGET_H, TARGET_W, RenderResult, render_variation
+from subtitles import without_subtitles
 from transcribe import Transcript, transcribe
 
 log = logging.getLogger("admultiply")
@@ -118,6 +121,7 @@ class Options:
     captions: bool = False
     watermark: str | None = None
     fit: str = "auto"  # auto | crop | blur
+    keep_subtitles: bool = False
     force_transcript: bool = False
     force_visual: bool = False
 
@@ -131,6 +135,9 @@ class Footage:
     look: Look
     lines: list[Line]
     content_crop: ContentCrop | None
+    fingerprint: str = ""
+    # What the clips are cut from: the ad without its subtitles, or the ad.
+    clean: SourceInfo | None = None
     seconds: dict[str, float] = field(default_factory=dict)
 
     @property
@@ -200,6 +207,7 @@ def _read(
         look=seen,
         lines=lines,
         content_crop=crop if crop and crop.is_significant(source) else None,
+        fingerprint=fingerprint,
         seconds=seconds,
     )
 
@@ -223,12 +231,14 @@ def _render(
     """Render one clip and look at what came out. A bad one is made again once;
     a second bad one is a fault of ours, not of the ad, and fails the job."""
     wrong: list[str] = []
+    picture = footage.clean or footage.source
+    crop = footage.content_crop
     for _ in range(2):
         clip = render_variation(
-            variation, footage.source, out_dir,
+            variation, picture, out_dir,
             fit=fit,
             watermark=opts.watermark,
-            content_crop=footage.content_crop,
+            content_crop=crop.at_size(footage.source, picture) if crop else None,
             avoid_text=text_band,
             suffix=suffix,
         )
@@ -237,6 +247,41 @@ def _render(
             return clip
         log.warning("clip %s came out wrong: %s", variation.id, "; ".join(wrong))
     raise RuntimeError(f"Clip {variation.id} came out wrong twice: {'; '.join(wrong)}")
+
+
+class _Cleaning:
+    """Takes the subtitles out while something else goes on.
+
+        with _Cleaning(footage, opts) as cleaning:
+            ...plan the clips...
+            cleaning.finish(progress)
+
+    Leaving early, because the plan failed, calls it off."""
+
+    def __init__(self, footage: Footage, opts: Options) -> None:
+        self._footage, self._wanted = footage, not opts.keep_subtitles
+        self._stop = threading.Event()
+        self._pool = ThreadPoolExecutor(1)
+
+    def __enter__(self) -> "_Cleaning":
+        f = self._footage
+        if self._wanted:
+            self._job = self._pool.submit(
+                without_subtitles, f.source, f.transcript, f.fingerprint, self._stop
+            )
+        return self
+
+    def finish(self, progress: Progress) -> None:
+        if self._wanted:
+            began = time.perf_counter()
+            if not self._job.done():
+                progress("rendering", "subtitles")
+            self._footage.clean = self._job.result()
+            self._footage.seconds["waited_for_subtitles"] = round(time.perf_counter() - began, 2)
+
+    def __exit__(self, *_exc) -> None:
+        self._stop.set()
+        self._pool.shutdown(wait=True)
 
 
 def _describe(clip: Clip, reframe: str) -> dict:
@@ -314,6 +359,7 @@ class Result:
             "mode": f.transcript.mode,
             "speech_seconds": round(f.transcript.speech_seconds, 1),
             "scene_cuts": len(f.look.cuts),
+            "subtitles_removed": f.clean is not None and f.clean.path != f.source.path,
             "brief": {
                 "product": d.product, "audience": d.audience, "format": d.format, "arc": d.arc,
             },
@@ -386,25 +432,27 @@ def refine(
     spend = Spend()
     footage = _read(video, openai_key, tl_key, opts, spend, [], progress)
 
-    progress("planning", "rewriting the cut")
-    clip = recut(
-        footage.source, footage.lines, footage.look, footage.seen, footage.transcript.language,
-        current, others, openai_key, spend, intent=intent, note=note,
-    )
-    # It stays the clip the customer knows by this name, whatever changed in it.
-    clip.purpose = current.get("strategy") or clip.purpose
-    variation = to_variation(clip, _key_for(slot, clip), footage.transcript, opts.captions)
-    wrong = validate(EDL(source=str(video), variations=[variation]), footage.source.duration)
-    if wrong:
-        raise RuntimeError("The re-cut cannot be rendered: " + "; ".join(wrong))
+    with _Cleaning(footage, opts) as cleaning:
+        progress("planning", "rewriting the cut")
+        clip = recut(
+            footage.source, footage.lines, footage.look, footage.seen, footage.transcript.language,
+            current, others, openai_key, spend, intent=intent, note=note,
+        )
+        # It stays the clip the customer knows by this name, whatever changed in it.
+        clip.purpose = current.get("strategy") or clip.purpose
+        variation = to_variation(clip, _key_for(slot, clip), footage.transcript, opts.captions)
+        wrong = validate(EDL(source=str(video), variations=[variation]), footage.source.duration)
+        if wrong:
+            raise RuntimeError("The re-cut cannot be rendered: " + "; ".join(wrong))
 
-    progress("rendering", "1 of 1")
-    fit = _fit(footage, opts.fit, current.get("reframe", "blur"))
-    done = _render(
-        footage, variation, out_dir, fit=fit, opts=opts,
-        text_band=detect_text_band(footage.source) if opts.captions else None,
-        suffix=f"v{version}",
-    )
+        cleaning.finish(progress)
+        progress("rendering", "1 of 1")
+        fit = _fit(footage, opts.fit, current.get("reframe", "blur"))
+        done = _render(
+            footage, variation, out_dir, fit=fit, opts=opts,
+            text_band=detect_text_band(footage.clean or footage.source) if opts.captions else None,
+            suffix=f"v{version}",
+        )
     progress("ready")
     return RefineOutcome(
         clip=done,
@@ -437,68 +485,70 @@ def run(
     footage = _read(video, openai_key, tl_key, opts, spend, notes, progress)
     source = footage.source
 
-    # ----------------------------------------------------------------- plan
-    progress("planning", "")
-    direction = direct(
-        source, footage.lines, footage.look, footage.seen, footage.transcript.language, openai_key, spend,
-    )
-    if direction.note:
-        notes.insert(0, direction.note)
-
-    fit = _fit(footage, opts.fit, direction.reframe)
-    variations = [
-        to_variation(c, _key_for(i, c), footage.transcript, opts.captions)
-        for i, c in enumerate(direction.clips)
-    ]
-    described = [_describe(c, fit) for c in direction.clips]
-    # The planner cannot produce two clips that are the same, or one that will
-    # not render. This is here so that stays true whoever changes it next.
-    wrong = validate(EDL(source=str(source.path), variations=variations), source.duration)
-    if wrong:
-        raise RuntimeError("The plan cannot be delivered: " + "; ".join(wrong))
-
-    # Only worth the pass when we are about to draw over the picture. Most ads
-    # arrive with their own captions in it, and ours landing on top of theirs
-    # is the thing that looks broken.
-    text_band = detect_text_band(source) if opts.captions else None
-
-    if on_plan:
-        on_plan(described, direction)
-
-    # --------------------------------------------------------------- render
-    #
-    # The clips are independent, so they render together. Two things this has
-    # to keep straight:
-    #
-    #   * `on_clip` carries the slot index, and a clip that finishes second may
-    #     belong in slot three. Anything storing these has to place by index,
-    #     not append, or the dashboard labels a clip with another one's name.
-    #   * `progress` is called from worker threads, so it reports how many are
-    #     done rather than which one is running.
-    total = len(variations)
-    results: list[RenderResult | None] = [None] * total
-    finished = 0
-    progress("rendering", f"0 of {total}")
-
-    def render_one(index: int) -> RenderResult:
-        return _render(
-            footage, variations[index], out_dir, fit=fit, opts=opts, text_band=text_band,
+    with _Cleaning(footage, opts) as cleaning:
+        # ----------------------------------------------------------------- plan
+        progress("planning", "")
+        direction = direct(
+            source, footage.lines, footage.look, footage.seen, footage.transcript.language, openai_key, spend,
         )
+        if direction.note:
+            notes.insert(0, direction.note)
 
-    seen_pictures: dict[str, int] = {}
-    with ThreadPoolExecutor(max_workers=min(_render_workers(), total)) as pool:
-        futures = {pool.submit(render_one, i): i for i in range(total)}
-        for future in as_completed(futures):
-            index = futures[future]
-            clip = future.result()  # re-raise here, as a sequential loop would
-            same = seen_pictures.setdefault(picture_id(clip.output), index)
-            if same != index:
-                raise RuntimeError(f"Clips {same + 1} and {index + 1} came out identical.")
-            results[index] = clip
-            finished += 1
-            progress("rendering", f"{finished} of {total}")
-            if on_clip:
-                on_clip(index, clip, described[index])
+        fit = _fit(footage, opts.fit, direction.reframe)
+        variations = [
+            to_variation(c, _key_for(i, c), footage.transcript, opts.captions)
+            for i, c in enumerate(direction.clips)
+        ]
+        described = [_describe(c, fit) for c in direction.clips]
+        # The planner cannot produce two clips that are the same, or one that will
+        # not render. This is here so that stays true whoever changes it next.
+        wrong = validate(EDL(source=str(source.path), variations=variations), source.duration)
+        if wrong:
+            raise RuntimeError("The plan cannot be delivered: " + "; ".join(wrong))
+
+        if on_plan:
+            on_plan(described, direction)
+
+        # --------------------------------------------------------------- render
+        #
+        # The clips are independent, so they render together. Two things this has
+        # to keep straight:
+        #
+        #   * `on_clip` carries the slot index, and a clip that finishes second may
+        #     belong in slot three. Anything storing these has to place by index,
+        #     not append, or the dashboard labels a clip with another one's name.
+        #   * `progress` is called from worker threads, so it reports how many are
+        #     done rather than which one is running.
+        total = len(variations)
+        results: list[RenderResult | None] = [None] * total
+        finished = 0
+        cleaning.finish(progress)
+        progress("rendering", f"0 of {total}")
+
+        # Only worth the pass when we are about to draw over the picture. Most ads
+        # arrive with their own captions in it, and ours landing on top of theirs
+        # is the thing that looks broken.
+        text_band = detect_text_band(footage.clean or source) if opts.captions else None
+
+        def render_one(index: int) -> RenderResult:
+            return _render(
+                footage, variations[index], out_dir, fit=fit, opts=opts, text_band=text_band,
+            )
+
+        seen_pictures: dict[str, int] = {}
+        with ThreadPoolExecutor(max_workers=min(_render_workers(), total)) as pool:
+            futures = {pool.submit(render_one, i): i for i in range(total)}
+            for future in as_completed(futures):
+                index = futures[future]
+                clip = future.result()  # re-raise here, as a sequential loop would
+                same = seen_pictures.setdefault(picture_id(clip.output), index)
+                if same != index:
+                    raise RuntimeError(f"Clips {same + 1} and {index + 1} came out identical.")
+                results[index] = clip
+                finished += 1
+                progress("rendering", f"{finished} of {total}")
+                if on_clip:
+                    on_clip(index, clip, described[index])
 
     result = Result(
         footage=footage,

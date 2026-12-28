@@ -16,7 +16,8 @@ video.mp4
    ↓  at once         THE REVIEWER: which ideas hold up as ads
    ↓                  listen.py: does any cut clip a word
    ↓  director.py     our code: the best set that are truly different
-   ↓  FFmpeg          cut, join, 9:16, encode
+   ↓  subtitles.py    beside all that: a copy without the burnt in subtitles
+   ↓  FFmpeg          cut from that copy, join, 9:16, encode
    ↓  check.py        our code: look at every finished file
 3 clips + report.json
 ```
@@ -51,6 +52,10 @@ they stop agreeing. A clip may run up to 2.5 seconds over to finish a sentence.
   reason, and the token goes back. With two, `note` says why there is no third.
 - **Every file is looked at before it is handed over**: its length, its size,
   whether it opens on black, whether it has sound. A bad one is made again once.
+- **No subtitles from the ad they uploaded**, on every plan. A subtitle that was
+  cut through halfway is what gives a cut up ad away. If taking them out fails,
+  the clips are cut with them in: that is worth a warning in the log and not a
+  customer without clips.
 
 ## Why it works this way
 
@@ -76,6 +81,41 @@ three times. What came of that:
 - **TwelveLabs is a help and not a need.** The director sees a frame for every
   second. The notes add what movement shows and a still does not. If it is down,
   jobs carry on.
+
+## Taking the subtitles out
+
+They are part of the picture, so what was behind them has to be drawn again.
+`subtitles.py` does that on this server. No other company sees the ad for it.
+
+1. **Find them.** RapidOCR reads frames, and what it reads is compared with what
+   is being said at that moment. **Only spoken words come off.** A headline
+   nobody says, a handle, a price and the brand on the product stay.
+2. **Learn their style once**, from the whole ad: light or dark letters, their
+   colour, an outline, a box behind them. That is what tells a subtitle from the
+   same word printed on a bottle.
+3. **Use what was really there.** The words change and the place behind them is
+   in plain sight for a moment before or after. Those pixels are used first.
+4. **Draw the rest.** LaMa draws a frame a second, more where it moves, and the
+   ones between are carried along with the movement.
+5. **Put back only the letters.** Every other pixel keeps its own value.
+
+An ad without subtitles costs a few seconds of looking and is left alone. One
+with them is done once, and the copy is kept in the cache for re-cuts.
+
+What it cannot do: bring back print that a subtitle covered the whole time, on
+the label of a product for example. That comes out smooth, and can look smudged.
+
+It needs the drawing model, 205 MB, and three packages. The image has them. On a
+laptop, once:
+
+```bash
+pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+pip install -r spike/requirements.txt
+pip install --no-deps rapidocr-onnxruntime==1.4.4     # needs Python 3.12 or older
+cd spike && python subtitles.py fetch
+```
+
+Without them everything else still works, and clips keep the ad's subtitles.
 
 ## Setup
 
@@ -205,6 +245,9 @@ differs between a laptop and a server is an environment variable.
 | `MAX_JOBS_PER_HOUR` | no | uploads accepted per hour, everyone together, default 60 |
 | `REFINE_CONCURRENCY` | set by the image | re-cuts worked on at once |
 | `RENDER_WORKERS` | set by the image | cuts of one job rendered at once |
+| `SUBTITLE_WORKERS` | set by the image | stretches of an ad that subtitles are taken out of at once |
+| `SUBTITLE_THREADS` | set by the image | threads for each of those |
+| `LAMA_MODEL` | set by the image | where the drawing model is |
 | `FFMPEG_THREADS` | set by the image | threads per render; unset means FFmpeg chooses |
 | `RESEND_API_KEY` | no | a Resend key with sending access. With `ALERT_EMAIL`, problems are emailed; without, they are only logged |
 | `ALERT_EMAIL` | no | comma separated addresses that get the alerts |
@@ -293,6 +336,7 @@ Two things the image depends on and would be easy to break:
 | `director.py` | Ideas, review, choosing and re-cuts. **All the prompts are here** |
 | `assemble.py` | An idea turned into exact cuts, and how alike two clips are |
 | `listen.py` | Plays the edges of a cut to Whisper and moves one that clips a word |
+| `subtitles.py` | Takes burnt in subtitles out of the picture |
 | `check.py` | Looks at a finished file before a customer does |
 | `ai.py` | Asks OpenAI, with a second model when the first does not answer |
 | `ffmpeg_tools.py` | Finding FFmpeg, probing, black bars |
@@ -324,7 +368,7 @@ job's row in the database, carry the cost and the seconds of every single call.
   them alone when a logo or a name card sits on them.
 - **Filling a tall screen is decided per ad.** A talking head can be cropped. A
   screen recording cannot, and gets a blurred backdrop.
-- **Most ads already have captions in the picture.** Ours are off unless the
-  customer asks, and go clear of the ad's own.
+- **Most ads already have captions in the picture.** They are taken out, see
+  above. Ours are off unless the customer asks, and go clear of any that stayed.
 - **A re-cut costs a few cents**, because everything known about the ad is in
   the cache for as long as the server has it.

@@ -9,3 +9,16 @@ python-multipart==0.0.32
 uvicorn[standard]==0.38.0
 # Cloudflare R2, which speaks the S3 protocol.
 boto3==1.44.19
+# Taking subtitles out of the picture, see subtitles.py. Two more belong to it
+# and are installed by the Dockerfile: torch, which has to come from its own
+# index to be the small build without graphics card support, and the reader,
+# which would otherwise bring an OpenCV that needs a screen.
+numpy==2.4.6
+opencv-python-headless==5.1.0.95
+onnxruntime==1.32.0
+pillow==13.0.0
+pyclipper==1.4.0
+PyYAML==6.0.5
+shapely==2.2.0
+six==1.17.0
+tqdm==4.70.2

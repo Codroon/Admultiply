@@ -155,7 +155,7 @@ ALERT_FAILURES_PER_HOUR = _env_int("ALERT_FAILURES_PER_HOUR", 3)
 ALERT_WAIT_MINUTES = _env_int("ALERT_WAIT_MINUTES", 15)
 ALERT_REPEAT_MINUTES = _env_int("ALERT_REPEAT_MINUTES", 60)
 # A re-cut still marked as running after this long is not running.
-REFINE_STALE_S = 600
+REFINE_STALE_S = 900
 
 DEV = setting("PIPELINE_DEV").lower() in ("1", "true", "yes")
 
@@ -236,6 +236,7 @@ DETAIL = {
     "transcribing": "Listening to every word…",
     "understanding": "Understanding the story…",
     "planning": "Writing your storylines…",
+    "subtitles": "Taking the subtitles out…",
     "ready": "",
 }
 
@@ -722,7 +723,7 @@ def _process(row: dict) -> None:
             text = (
                 f"{done} of {total} cuts ready…"
                 if done.isdigit() and done != "0"
-                else "Cutting your micro-ads…"
+                else DETAIL.get(detail, "Cutting your micro-ads…")
             )
         else:
             text = DETAIL.get(stage, detail)

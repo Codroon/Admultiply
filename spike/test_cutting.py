@@ -28,7 +28,7 @@ import render
 from ai import AiError, Spend
 from assemble import MIN_AD_SECONDS, THREE_FROM, clip_length, clips_wanted, make_clip, place, shared
 from edl import EDL, Segment, Variation, offsets, remap_captions, validate
-from ffmpeg_tools import binary, probe
+from ffmpeg_tools import binary, detect_content_crop, probe
 from lines import MAX_LINE, build_lines, carry_marks, read_lines
 from look import STEP, Look
 from transcribe import Transcript, Word
@@ -430,6 +430,14 @@ class Rendering(unittest.TestCase):
         v = Variation(name, "The hook", segments=list(segments), joins=list(joins))
         with mock.patch.dict("os.environ", {"X264_PRESET": "ultrafast"}):
             return v, render.render_variation(v, self.source, self.dir / name)
+
+    def test_a_phone_video_that_is_stored_on_its_side_keeps_all_of_its_picture(self):
+        side, phone = self.dir / "side.mp4", self.dir / "phone.mp4"
+        ffmpeg("-t", "2", "-i", str(self.ad), "-vf", "transpose=1", "-c:v", "libx264", "-preset", "ultrafast", str(side))
+        ffmpeg("-display_rotation", "90", "-i", str(side), "-c", "copy", str(phone))
+        source = probe(phone)
+        self.assertEqual((source.width, source.height), (180, 320))
+        self.assertFalse(detect_content_crop(source).is_significant(source))
 
     def test_it_plays_in_order_opens_at_full_picture_and_keeps_its_length(self):
         # Blue first, then red. The sound stops at 11s, inside the first piece.

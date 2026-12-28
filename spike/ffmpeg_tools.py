@@ -13,7 +13,7 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -111,6 +111,8 @@ class SourceInfo:
     video_codec: str
     audio_codec: str | None
     size_mb: float
+    # How its colours are stored, in the words FFmpeg's setparams filter takes.
+    colours: dict[str, str] = field(default_factory=dict, compare=False)
 
     @property
     def aspect(self) -> float:
@@ -157,16 +159,29 @@ def probe(path: Path) -> SourceInfo:
     if duration <= 0:
         raise ValueError(f"Could not determine duration for {path.name}.")
 
+    # A phone held upright saves its video lying on its side, with a note to
+    # turn it. FFmpeg turns it before we see it, so this has to as well.
+    width, height = int(video.get("width", 0)), int(video.get("height", 0))
+    turned = next((d["rotation"] for d in video.get("side_data_list", []) if "rotation" in d), 0)
+    if round(float(turned)) % 180:
+        width, height = height, width
+
     return SourceInfo(
         path=path,
         duration=duration,
-        width=int(video.get("width", 0)),
-        height=int(video.get("height", 0)),
+        width=width,
+        height=height,
         fps=_parse_fps(video.get("avg_frame_rate") or video.get("r_frame_rate")),
         has_audio=audio is not None,
         video_codec=video.get("codec_name", "?"),
         audio_codec=audio.get("codec_name") if audio else None,
         size_mb=path.stat().st_size / (1024 * 1024),
+        colours={
+            name: video[key]
+            for name, key in (("range", "color_range"), ("colorspace", "color_space"),
+                              ("color_primaries", "color_primaries"), ("color_trc", "color_transfer"))
+            if video.get(key, "reserved") != "reserved"
+        },
     )
 
 
@@ -208,6 +223,13 @@ class ContentCrop:
         dw = (source.width - self.width) / source.width if source.width else 0
         dh = (source.height - self.height) / source.height if source.height else 0
         return dw > threshold or dh > threshold
+
+    def at_size(self, source: "SourceInfo", other: "SourceInfo") -> "ContentCrop":
+        """The same region of a copy of `source` that was made another size."""
+        w, h = other.width / source.width, other.height / source.height
+        return ContentCrop(
+            *(int(v) // 2 * 2 for v in (self.width * w, self.height * h, self.x * w, self.y * h))
+        )
 
     def as_filter(self) -> str:
         return f"crop={self.width}:{self.height}:{self.x}:{self.y}"
